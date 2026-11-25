@@ -61,6 +61,14 @@ class NivelVolatilidad(str, Enum):
     ALTA = "alta"
 
 
+class MotivoSalida(str, Enum):
+    """Por qué se cerró una operación simulada del backtesting."""
+    SENAL = "senal"
+    STOP_LOSS = "stop_loss"
+    TAKE_PROFIT = "take_profit"
+    FIN_DEL_PERIODO = "fin_del_periodo"
+
+
 class TipoModeloIA(str, Enum):
     DIRECCION = "direccion"
     VOLATILIDAD = "volatilidad"

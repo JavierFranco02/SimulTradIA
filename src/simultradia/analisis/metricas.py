@@ -1,6 +1,6 @@
 """Métricas de riesgo sobre la curva de capital: caída desde el máximo, volatilidad y ratio de Sharpe.
 
-Python puro, sin BD ni interfaz. Las usa Portafolio y, más adelante, Backtesting: por eso viven aquí y
+Python puro, sin BD ni interfaz. Las usan Portafolio y Backtesting: por eso viven aquí y
 no en una pantalla. Trabajan con float: sirven para mostrar y comparar, no para dinero.
 """
 from datetime import datetime, timezone
@@ -9,7 +9,7 @@ from statistics import mean, stdev
 from typing import Dict, List, Optional, Sequence
 
 DIAS_MINIMOS = 20       # con menos días de historial, la volatilidad y el Sharpe no son confiables
-_DIAS_AL_ANO = 365      # la curva se guarda todos los días (la cripto no cierra)
+_DIAS_AL_ANO = 365      # por omisión: la curva de Portafolio se guarda todos los días (la cripto no cierra)
 
 
 def caidas(valores: Sequence[float]) -> List[float]:
@@ -39,14 +39,15 @@ def retornos_diarios(momentos: Sequence[datetime], valores: Sequence[float]) -> 
     return [b / a - 1 for a, b in zip(cierres, cierres[1:]) if a]
 
 
-def volatilidad_anual(retornos: Sequence[float]) -> Optional[float]:
-    """Cuánto se mueve el capital, llevado a un año, en %. None si hay menos de DIAS_MINIMOS días."""
+def volatilidad_anual(retornos: Sequence[float], dias_al_ano: int = _DIAS_AL_ANO) -> Optional[float]:
+    """Cuánto se mueve el capital, llevado a un año, en %. None si hay menos de DIAS_MINIMOS días.
+    `dias_al_ano`: 365 si el activo cotiza todos los días (cripto), 252 si solo de lunes a viernes."""
     if len(retornos) < DIAS_MINIMOS:
         return None
-    return stdev(retornos) * sqrt(_DIAS_AL_ANO) * 100
+    return stdev(retornos) * sqrt(dias_al_ano) * 100
 
 
-def sharpe(retornos: Sequence[float]) -> Optional[float]:
+def sharpe(retornos: Sequence[float], dias_al_ano: int = _DIAS_AL_ANO) -> Optional[float]:
     """Ganancia por cada unidad de riesgo (sin tasa libre de riesgo), llevada a un año.
     None si hay menos de DIAS_MINIMOS días o si el capital no se movió."""
     if len(retornos) < DIAS_MINIMOS:
@@ -54,4 +55,4 @@ def sharpe(retornos: Sequence[float]) -> Optional[float]:
     desviacion = stdev(retornos)
     if desviacion == 0:
         return None
-    return mean(retornos) / desviacion * sqrt(_DIAS_AL_ANO)
+    return mean(retornos) / desviacion * sqrt(dias_al_ano)
