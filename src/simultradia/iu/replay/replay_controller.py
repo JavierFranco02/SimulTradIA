@@ -24,6 +24,7 @@ class ReplayController(PanelController):
         self._avanzando = False
         self._al_final = False
         self._abriendo = False            # ya se pidió la lista de activos para la ventana de nueva sesión
+        self._creando = False             # ya se pidió crear una sesión y la respuesta no ha llegado
         vista.vincular_acciones(
             al_nueva_sesion=self.nueva_sesion, al_comenzar=self.comenzar, al_reproducir=self.alternar_reproduccion,
             al_avanzar=self.avanzar, al_cambiar_velocidad=self._cambiar_velocidad,
@@ -47,6 +48,9 @@ class ReplayController(PanelController):
 
     def comenzar(self, id_activo, intervalo, inicio, fin, capital) -> None:
         """Lo que escribió la ventana de nueva sesión: descarga el rango (lento: segundo plano) y abre la sesión."""
+        if self._creando:       # la descarga tarda: un segundo clic no debe pedir otra sesión
+            return
+        self._creando = True
         actor = self._session.usuario
         self._vista.limpiar_errores_dialogo()
         self._vista.establecer_ocupado_dialogo(True)
@@ -241,12 +245,14 @@ class ReplayController(PanelController):
         self._al_fallar(error)
 
     def _al_sesion_creada(self, _sesion) -> None:
+        self._creando = False
         self._vista.cerrar_dialogo()
         self._vista.limpiar_eventos()
         self._al_final = False
         self._pedir_estado()
 
     def _al_fallar_creacion(self, error: Exception) -> None:
+        self._creando = False
         self._vista.establecer_ocupado_dialogo(False)
         self._al_fallar_dialogo(error)
 

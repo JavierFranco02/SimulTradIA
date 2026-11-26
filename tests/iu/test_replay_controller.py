@@ -12,7 +12,7 @@ from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoOrden
 from simultradia.iu.replay.replay_controller import ReplayController
 from simultradia.services.operar_service import EstadoOperar, ResultadoOrden, SolicitudOrden
 from simultradia.services.replay_service import ResultadoAvance
-from tests.fakes import ServicioGenerico, VistaPanelFalsa, en_el_acto
+from tests.fakes import EjecutorDiferido, ServicioGenerico, VistaPanelFalsa, en_el_acto
 
 _HILO = "simultradia.iu.base.panel_controller.ejecutar_en_hilo"
 
@@ -106,6 +106,21 @@ class PruebasReplayController(unittest.TestCase):
         c = self.armar(crear_sesion=ErrorOperacionInvalida("Ya tienes una sesión"))
         c.comenzar(1, IntervaloVela.H1, date(2026, 10, 1), date(2026, 10, 5), "1000")
         self.assertEqual(self.vista.error, "Ya tienes una sesión")
+
+    def test_varios_clics_en_comenzar_piden_una_sola_sesion(self):
+        ejecutor = EjecutorDiferido()
+        with mock.patch(_HILO, ejecutor):
+            c = self.armar(crear_sesion="SESION", obtener_estado=_estado())
+            for _ in range(3):
+                c.comenzar(1, IntervaloVela.H1, date(2026, 10, 1), date(2026, 10, 5), "1000")
+            ejecutor.terminar_todo()
+        self.assertEqual([l[0] for l in self.servicio.llamadas].count("crear_sesion"), 1)
+
+    def test_tras_un_error_se_puede_volver_a_comenzar(self):
+        c = self.armar(crear_sesion=DatosInvalidos({"capital": "mal"}))
+        for _ in range(2):
+            c.comenzar(1, IntervaloVela.H1, date(2026, 10, 1), date(2026, 10, 5), "x")
+        self.assertEqual([l[0] for l in self.servicio.llamadas].count("crear_sesion"), 2)
 
     # ------------------------------------------------------------- reproducción
     def test_avanzar_a_mano_pide_el_avance_y_refresca(self):

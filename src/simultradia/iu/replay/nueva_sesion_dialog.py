@@ -4,6 +4,7 @@ Vista pasiva: ReplayView la abre y le reenvía los errores que ordena el control
 calendario (o se escriben); el rango por omisión es de las últimas semanas, que cabe en el tope de velas.
 """
 from datetime import date, timedelta
+from decimal import Decimal
 from typing import Callable, List, Optional
 
 import ttkbootstrap as ttk
@@ -81,7 +82,7 @@ class NuevaSesionDialog(Dialogo):
     def _actualizar_nota(self) -> None:
         intervalo = self._intervalo_elegido()
         opcion = self._opciones.get(self._activo.obtener() or "")
-        texto = "Máximo %s velas por sesión." % unidades(TOPE_VELAS)
+        texto = "Máximo %s velas por sesión." % unidades(Decimal(TOPE_VELAS))
         primero = opcion.primer_dia.get(intervalo) if opcion else None
         if primero is not None:
             texto += " %s entrega velas de %s solo desde el %s." % (
