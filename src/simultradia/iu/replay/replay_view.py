@@ -1,0 +1,627 @@
+"""Replay: repasar un tramo del pasado vela a vela y operar en él.
+
+Arriba, el activo, la fecha del replay y la cuenta; debajo, los controles de reproducción (reproducir/pausar,
+avanzar 1 o 10 velas, velocidad); en el centro, el gráfico (solo con las velas ya reveladas) y, debajo, las tablas de
+posición, órdenes pendientes e historial; a la derecha, el ticket de orden. Es el mismo ticket de Operar, sin la
+calculadora de riesgo (necesita velas diarias de HOY y aquí se vería el futuro).
+
+Vista pasiva: ReplayController le dice qué mostrar y recibe lo que el usuario pulsa. Sin sesión en curso muestra
+una invitación a empezar una.
+"""
+import tkinter as tk
+from decimal import Decimal
+from tkinter import messagebox
+from typing import Callable, Dict, List, Optional, Tuple
+
+import ttkbootstrap as ttk
+
+from simultradia.domain.entities.orden_entity import Ejecucion, Orden
+from simultradia.domain.enums import EstadoOrden, LadoOrden, TipoOrden
+from simultradia.domain.reglas import indicadores as cfg
+from simultradia.domain.reglas.operaciones import Estimacion
+from simultradia.iu.base.panel_view import PanelView
+from simultradia.iu.components import ActionButton, Card, CandleChart, DataTable, ScrollFrame, SelectField
+from simultradia.iu.components.candle_render import OpcionesGrafico
+from simultradia.iu.formato import dinero, fecha_hora, porcentaje, precio, unidades
+from simultradia.iu.operar.proteccion_dialog import EditarProteccionDialog
+from simultradia.iu.replay.nueva_sesion_dialog import NuevaSesionDialog
+from simultradia.iu.replay.resultado_dialog import ResultadoDialog
+from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Spacing
+from simultradia.services.operar_service import PosicionValorada, ResumenOperar, SolicitudOrden
+from simultradia.services.replay_service import EstadoReplay, OpcionActivo, ResultadoReplay
+
+_TIPO = {TipoOrden.MERCADO: "Mercado", TipoOrden.LIMITE: "Límite", TipoOrden.STOP_LOSS: "Stop-loss",
+         TipoOrden.TAKE_PROFIT: "Take-profit", TipoOrden.STOP_LIMITE: "Stop-límite"}
+_ESTADO = {EstadoOrden.PENDIENTE: "Pendiente", EstadoOrden.PARCIAL: "Parcial", EstadoOrden.EJECUTADA: "Ejecutada",
+           EstadoOrden.CANCELADA: "Cancelada", EstadoOrden.RECHAZADA: "Rechazada", EstadoOrden.EXPIRADA: "Expirada"}
+_COLUMNAS_POSICION = (
+    ("cantidad", "Cantidad", 110, "e"), ("promedio", "P. medio", 100, "e"), ("precio", "Precio", 100, "e"),
+    ("valor", "Valor", 110, "e"), ("pnl", "P&L", 110, "e"), ("pnl_pct", "P&L %", 80, "e"),
+    ("sl", "Stop-loss", 90, "e"), ("tp", "Take-profit", 90, "e"),
+)
+_COLUMNAS_PENDIENTES = (
+    ("id", "N°", 50, "center"), ("lado", "Lado", 70, "center"), ("tipo", "Tipo", 80, "center"),
+    ("cantidad", "Cantidad", 100, "e"), ("precio", "Precio límite", 100, "e"),
+    ("sl", "Stop-loss", 90, "e"), ("tp", "Take-profit", 90, "e"),
+)
+_COLUMNAS_HISTORIAL = (
+    ("fecha", "Fecha del replay", 140, "center"), ("lado", "Lado", 70, "center"), ("tipo", "Tipo", 90, "center"),
+    ("cantidad", "Cantidad", 100, "e"), ("precio", "P. ejecución", 100, "e"), ("comision", "Comisión", 90, "e"),
+    ("estado", "Estado", 90, "center"), ("nota", "Nota", 240, "w"),
+)
+_ANCHO_TICKET = 340
+_PROPORCION_GRAFICO = 0.66
+_TIPOS_DE_ORDEN = ((TipoOrden.MERCADO.value, "Mercado"), (TipoOrden.LIMITE.value, "Límite"))
+# (clave, texto, ms entre avances, velas por avance)
+_VELOCIDADES: Tuple[Tuple[str, str, int, int], ...] = (
+    ("1", "1 vela/s", 1000, 1), ("2", "2 velas/s", 500, 1), ("5", "5 velas/s", 200, 1),
+    ("10", "10 velas/s", 200, 2), ("25", "25 velas/s", 200, 5))
+_VELOCIDAD_POR_OMISION = "2"
+_VELAS = (30, 60, 90, 120, 200, 300, 500)
+_VELAS_INICIAL = 120
+_INDICADORES = (
+    ("sma", "SMA %d" % cfg.PERIODO_SMA, True), ("ema", "EMA %d" % cfg.PERIODO_EMA, True),
+    ("bollinger", "Bollinger", False), ("volumen", "Volumen", True),
+    ("rsi", "RSI %d" % cfg.PERIODO_RSI, False), ("macd", "MACD", False),
+)
+
+
+def _niveles(valor: Optional[Decimal]) -> str:
+    return "—" if valor is None else precio(valor)
+
+
+class ReplayView(PanelView):
+    def __init__(self, parent):
+        super().__init__(parent, padding=Spacing.MD)
+        self._acciones: Dict[str, Callable] = {}
+        self._posicion: Optional[PosicionValorada] = None
+        self._pendientes: Dict[str, Orden] = {}
+        self._dialogo = None                    # ventana de SL/TP o de nueva sesión, la que esté abierta
+        self._moneda = "USD"
+        self._ticker = ""
+        self._intervalo = None
+
+        # --- sin sesión: una invitación
+        self._vacio = ttk.Frame(self)
+        ttk.Label(self._vacio, text="Replay", font=Fonts.TITLE).pack(pady=(Spacing.LG * 2, Spacing.XS))
+        ttk.Label(self._vacio, font=Fonts.SUBTITLE, justify="center", wraplength=520,
+                  text="Repasa un tramo del pasado vela a vela y opera como si fuera ahora, sin ver lo que viene. "
+                       "Sirve para practicar sin arriesgar dinero."
+                  ).pack(pady=(0, Spacing.MD))
+        ActionButton(self._vacio, "Nueva sesión", lambda: self._llamar("al_nueva_sesion"),
+                     estilo=ButtonStyle.SUCCESS).pack(ipady=6, ipadx=12)
+        self._vacio.pack(fill="both", expand=True)
+
+        # --- con sesión
+        self._sesion = ttk.Frame(self)
+        self._crear_cabecera(self._sesion)
+        self._crear_controles(self._sesion)
+        panel = ttk.Panedwindow(self._sesion, orient="horizontal")
+        panel.pack(fill="both", expand=True, pady=(Spacing.SM, 0))
+        ticket = self._crear_ticket(panel)
+        self._centro = ttk.Panedwindow(panel, orient="vertical")
+        self._centro.add(self._crear_grafico(self._centro), weight=3)
+        self._centro.add(self._crear_tablas(self._centro), weight=2)
+        panel.add(self._centro, weight=1)
+        panel.add(ticket, weight=0)
+        for variable in (self._cantidad, self._limite, self._stop_loss, self._take_profit):
+            variable.trace_add("write", lambda *_args: self._llamar("al_cambiar_orden"))
+        self._actualizar_lado()
+        self._actualizar_campos()
+        self.mostrar_estimacion(None)
+        self.programar(150, self._fijar_reparto)
+
+    # ------------------------------------------------------------- armado
+    @staticmethod
+    def _rotulo(padre, texto: str) -> ttk.Label:
+        return ttk.Label(padre, text=texto.upper(), font=Fonts.SMALL)
+
+    def _campo(self, padre, rotulo: str):
+        marco = ttk.Frame(padre)
+        self._rotulo(marco, rotulo).pack(anchor="w", pady=(0, 2))
+        variable = tk.StringVar(master=self)
+        entrada = ttk.Entry(marco, textvariable=variable, font=Fonts.BODY)
+        entrada.pack(fill="x")
+        return marco, variable, entrada
+
+    def _crear_cabecera(self, padre) -> None:
+        franja = ttk.Frame(padre)
+        franja.pack(fill="x")
+        izquierda = ttk.Frame(franja)
+        izquierda.pack(side="left")
+        self._titulo = ttk.Label(izquierda, text="Replay", font=Fonts.HEADING)
+        self._titulo.pack(anchor="w")
+        self._fecha = ttk.Label(izquierda, text="", font=Fonts.SUBTITLE)
+        self._fecha.pack(anchor="w")
+        ActionButton(franja, "Terminar sesión", lambda: self._llamar("al_terminar"),
+                     estilo=ButtonStyle.DANGER_OUTLINE).pack(side="right", padx=(Spacing.LG, 0))
+        self._patrimonio = ttk.Label(franja, text="—", font=Fonts.VALUE)
+        self._patrimonio.pack(side="right")
+        self._rotulo(franja, "Patrimonio").pack(side="right", padx=(Spacing.LG, Spacing.SM))
+        self._saldo = ttk.Label(franja, text="—", font=Fonts.VALUE)
+        self._saldo.pack(side="right")
+        self._rotulo(franja, "Saldo disponible").pack(side="right", padx=(Spacing.LG, Spacing.SM))
+
+    def _crear_controles(self, padre) -> None:
+        barra = ttk.Frame(padre)
+        barra.pack(fill="x", pady=(Spacing.SM, 0))
+        self._boton_reproducir = ActionButton(barra, "▶ Reproducir", lambda: self._llamar("al_reproducir"),
+                                              estilo=ButtonStyle.SUCCESS)
+        self._boton_reproducir.pack(side="left")
+        self._boton_uno = ActionButton(barra, "+1 vela", lambda: self._llamar("al_avanzar", 1),
+                                       estilo=ButtonStyle.LIGHT_OUTLINE)
+        self._boton_uno.pack(side="left", padx=(Spacing.SM, 0))
+        self._boton_diez = ActionButton(barra, "+10 velas", lambda: self._llamar("al_avanzar", 10),
+                                        estilo=ButtonStyle.LIGHT_OUTLINE)
+        self._boton_diez.pack(side="left", padx=(Spacing.XS, 0))
+        self._velocidad = SelectField(barra, None, [(k, t) for k, t, _ms, _p in _VELOCIDADES], ancho=10)
+        self._velocidad.establecer(_VELOCIDAD_POR_OMISION)
+        self._velocidad.pack(side="left", padx=(Spacing.SM, 0))
+        self._velocidad.al_cambiar(lambda: self._llamar("al_cambiar_velocidad"))
+        self._pausar_en_eventos = tk.BooleanVar(master=self, value=True)
+        ttk.Checkbutton(barra, text="Pausar al ejecutarse una orden", variable=self._pausar_en_eventos
+                        ).pack(side="left", padx=(Spacing.MD, 0))
+        self._progreso = ttk.Label(barra, text="", font=Fonts.BODY)
+        self._progreso.pack(side="right")
+        self._barra = ttk.Progressbar(barra, length=140, maximum=100, bootstyle=Colors.SUCCESS)
+        self._barra.pack(side="right", padx=(0, Spacing.SM))
+        self._evento = ttk.Label(padre, text="", font=Fonts.SMALL, bootstyle=Colors.WARNING)
+        self._evento.pack(anchor="w", pady=(Spacing.XS, 0))
+
+    def _crear_grafico(self, padre) -> ttk.Frame:
+        marco = ttk.Frame(padre, padding=Spacing.SM)
+        barra = ttk.Frame(marco)
+        barra.pack(fill="x")
+        self._precio_actual = ttk.Label(barra, text="—", font=Fonts.HEADING)
+        self._precio_actual.pack(side="left")
+        self._indicadores = {}
+        menu_boton = ttk.Menubutton(barra, text="Indicadores ▾", bootstyle=ButtonStyle.LIGHT_OUTLINE)
+        menu = tk.Menu(menu_boton, tearoff=False)
+        for clave, texto, encendido in _INDICADORES:
+            self._indicadores[clave] = tk.BooleanVar(master=self, value=encendido)
+            menu.add_checkbutton(label=texto, variable=self._indicadores[clave], command=self._pulsar_opciones)
+        menu_boton.configure(menu=menu)
+        menu_boton.pack(side="right")
+        self._velas = SelectField(barra, None, [(str(n), "%d velas" % n) for n in _VELAS], ancho=10)
+        self._velas.establecer(str(_VELAS_INICIAL))
+        self._velas.al_cambiar(self._pulsar_opciones)
+        self._velas.pack(side="right", padx=(0, Spacing.SM))
+        self._grafico = CandleChart(marco)
+        self._grafico.pack(fill="both", expand=True, pady=(Spacing.SM, 0))
+        self._grafico.establecer_opciones(self._opciones())
+        return marco
+
+    def _crear_ticket(self, padre) -> ScrollFrame:
+        desplazable = ScrollFrame(padre, ancho=_ANCHO_TICKET)
+        t = desplazable.cuerpo
+        linea = ttk.Frame(t)
+        linea.pack(fill="x")
+        self._tenencia = ttk.Label(linea, text="—", font=Fonts.BODY)
+        self._tenencia.pack(side="left")
+        self._pnl = ttk.Label(linea, text="", font=Fonts.BODY)
+        self._pnl.pack(side="right")
+
+        self._lado = tk.StringVar(master=self, value=LadoOrden.COMPRA.value)
+        lados = ttk.Frame(t)
+        lados.pack(fill="x", pady=(Spacing.MD, 0))
+        for columna, (lado, texto, estilo) in enumerate(((LadoOrden.COMPRA, "Comprar", ButtonStyle.TOGGLE_COMPRA),
+                                                         (LadoOrden.VENTA, "Vender", ButtonStyle.TOGGLE_VENTA))):
+            lados.columnconfigure(columna, weight=1, uniform="lado")
+            ttk.Radiobutton(lados, text=texto, value=lado.value, variable=self._lado,
+                            command=self._pulsar_lado, bootstyle=estilo
+                            ).grid(row=0, column=columna, sticky="ew", ipady=4,
+                                   padx=(0 if columna == 0 else Spacing.XS, 0))
+
+        tipo_y_limite = ttk.Frame(t)
+        tipo_y_limite.pack(fill="x", pady=(Spacing.MD, 0))
+        tipo_y_limite.columnconfigure(0, weight=1, uniform="tipo")
+        tipo_y_limite.columnconfigure(1, weight=1, uniform="tipo")
+        self._marco_tipo = ttk.Frame(tipo_y_limite)
+        self._marco_tipo.grid(row=0, column=0, sticky="ew")
+        self._rotulo(self._marco_tipo, "Tipo de orden").pack(anchor="w", pady=(0, 2))
+        self._tipo = SelectField(self._marco_tipo, None, _TIPOS_DE_ORDEN, ancho=10)
+        self._tipo.pack(fill="x")
+        self._tipo.al_cambiar(self._pulsar_tipo)
+        self._marco_limite, self._limite, _entrada = self._campo(tipo_y_limite, "Precio límite")
+        self._marco_limite.grid(row=0, column=1, sticky="ew", padx=(Spacing.XS, 0))
+
+        self._rotulo(t, "Cantidad").pack(anchor="w", pady=(Spacing.MD, 2))
+        fila = ttk.Frame(t)
+        fila.pack(fill="x")
+        self._cantidad = tk.StringVar(master=self)
+        ttk.Entry(fila, textvariable=self._cantidad, font=Fonts.BODY).pack(side="left", fill="x", expand=True)
+        ActionButton(fila, "Máx.", lambda: self._llamar("al_porcentaje", 100),
+                     estilo=ButtonStyle.LIGHT_OUTLINE).pack(side="left", padx=(Spacing.SM, 0))
+        atajos = ttk.Frame(t)
+        atajos.pack(fill="x", pady=(Spacing.SM, 0))
+        for columna, porcentaje_atajo in enumerate((25, 50, 75)):
+            atajos.columnconfigure(columna, weight=1, uniform="atajo")
+            ActionButton(atajos, "%d %%" % porcentaje_atajo,
+                         lambda p=porcentaje_atajo: self._llamar("al_porcentaje", p),
+                         estilo=ButtonStyle.LIGHT_OUTLINE
+                         ).grid(row=0, column=columna, sticky="ew", padx=(0 if columna == 0 else Spacing.XS, 0))
+
+        self._marco_niveles = ttk.Frame(t)
+        self._marco_niveles.pack(fill="x", pady=(Spacing.MD, 0))
+        self._marco_niveles.columnconfigure(0, weight=1, uniform="nivel")
+        self._marco_niveles.columnconfigure(1, weight=1, uniform="nivel")
+        marco_sl, self._stop_loss, _e1 = self._campo(self._marco_niveles, "Stop-loss")
+        marco_sl.grid(row=0, column=0, sticky="ew", padx=(0, Spacing.XS))
+        marco_tp, self._take_profit, _e2 = self._campo(self._marco_niveles, "Take-profit")
+        marco_tp.grid(row=0, column=1, sticky="ew", padx=(Spacing.XS, 0))
+        self._nota_venta = ttk.Label(
+            t, text="El stop-loss y el take-profit se ponen al comprar o con «Editar SL/TP» en la posición.",
+            font=Fonts.SMALL, wraplength=_ANCHO_TICKET - 40, justify="left")
+
+        self._tarjeta_resumen = Card(t)
+        self._tarjeta_resumen.pack(fill="x", pady=(Spacing.MD, 0))
+        r = self._tarjeta_resumen.cuerpo
+        r.columnconfigure(1, weight=1)
+        self._est_titulos, self._est = {}, {}
+        fila_numero = 0
+        for clave, titulo in (("precio", "Precio de ejecución"), ("monto", "Monto"), ("comision", "Comisión"),
+                              ("separador", None), ("total", "Total"), ("saldo", "Saldo después"),
+                              ("riesgo", "Riesgo hasta el stop"), ("ganancia", "Ganancia estimada")):
+            if clave == "separador":
+                ttk.Separator(r).grid(row=fila_numero, column=0, columnspan=2, sticky="ew", pady=Spacing.SM)
+            else:
+                destacado = clave == "total"
+                self._est_titulos[clave] = ttk.Label(r, text=titulo, font=Fonts.VALUE if destacado else Fonts.BODY)
+                self._est_titulos[clave].grid(row=fila_numero, column=0, sticky="w", pady=2)
+                self._est[clave] = ttk.Label(r, text="—", font=Fonts.VALUE if destacado else Fonts.BODY)
+                self._est[clave].grid(row=fila_numero, column=1, sticky="e", padx=(Spacing.MD, 0), pady=2)
+            fila_numero += 1
+        self._est_error = ttk.Label(t, text="", font=Fonts.SMALL, bootstyle=Colors.DANGER,
+                                    wraplength=_ANCHO_TICKET - 40, justify="left")
+        self._est_error.pack(anchor="w", pady=(Spacing.XS, 0))
+        self._boton_enviar = ActionButton(t, "Enviar orden", lambda: self._llamar("al_enviar"), "Enviando...")
+        self._boton_enviar.pack(fill="x", pady=(Spacing.SM, 0), ipady=6)
+        return desplazable
+
+    def _crear_tablas(self, padre) -> ttk.Notebook:
+        self._cuaderno = ttk.Notebook(padre)
+        self._tab_posicion = ttk.Frame(self._cuaderno, padding=Spacing.SM)
+        barra = ttk.Frame(self._tab_posicion)
+        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
+        self._boton_cerrar = ActionButton(barra, "Cerrar posición", lambda: self._llamar("al_cerrar_posicion"),
+                                          estilo=ButtonStyle.DANGER_OUTLINE)
+        self._boton_cerrar.pack(side="left")
+        self._boton_proteccion = ActionButton(barra, "Editar SL/TP", self._abrir_proteccion,
+                                              estilo=ButtonStyle.LIGHT_OUTLINE)
+        self._boton_proteccion.pack(side="left", padx=(Spacing.SM, 0))
+        self._tabla_posicion = DataTable(self._tab_posicion, _COLUMNAS_POSICION)
+        self._tabla_posicion.pack(fill="both", expand=True)
+        self._tabla_posicion.al_doble_clic(lambda _iid: self._abrir_proteccion())
+        self._cuaderno.add(self._tab_posicion, text="Posición")
+
+        self._tab_pendientes = ttk.Frame(self._cuaderno, padding=Spacing.SM)
+        barra_pend = ttk.Frame(self._tab_pendientes)
+        barra_pend.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
+        self._boton_cancelar = ActionButton(barra_pend, "Cancelar orden", lambda: self._llamar("al_cancelar_orden"),
+                                            estilo=ButtonStyle.DANGER_OUTLINE)
+        self._boton_cancelar.pack(side="left")
+        self._tabla_pendientes = DataTable(self._tab_pendientes, _COLUMNAS_PENDIENTES)
+        self._tabla_pendientes.pack(fill="both", expand=True)
+        self._tabla_pendientes.al_seleccionar(lambda _iid: self._actualizar_botones())
+        self._cuaderno.add(self._tab_pendientes, text="Órdenes pendientes")
+
+        tab_historial = ttk.Frame(self._cuaderno, padding=Spacing.SM)
+        self._tabla_historial = DataTable(tab_historial, _COLUMNAS_HISTORIAL)
+        self._tabla_historial.pack(fill="both", expand=True)
+        self._cuaderno.add(tab_historial, text="Historial de órdenes")
+        self._actualizar_botones()
+        return self._cuaderno
+
+    def vincular_acciones(self, **acciones: Callable) -> None:
+        """al_nueva_sesion, al_comenzar, al_reproducir, al_avanzar, al_cambiar_velocidad, al_cambiar_orden,
+        al_cambiar_lado, al_porcentaje, al_enviar, al_cerrar_posicion, al_cancelar_orden, al_guardar_proteccion,
+        al_terminar."""
+        self._acciones = acciones
+
+    def _llamar(self, nombre: str, *argumentos) -> None:
+        accion = self._acciones.get(nombre)
+        if accion:
+            accion(*argumentos)
+
+    # --------------------------------------------- lo que el controlador lee
+    def lado(self) -> LadoOrden:
+        return LadoOrden(self._lado.get())
+
+    def solicitud(self) -> SolicitudOrden:
+        """Lo escrito en el ticket. Lo que no aplica (el límite en una orden a mercado, SL/TP al vender) va vacío."""
+        tipo = TipoOrden(self._tipo.obtener() or TipoOrden.MERCADO.value)
+        compra = self.lado() == LadoOrden.COMPRA
+        return SolicitudOrden(
+            lado=self.lado(), tipo=tipo, cantidad=self._cantidad.get(),
+            precio_limite=self._limite.get() if tipo == TipoOrden.LIMITE else "",
+            stop_loss=self._stop_loss.get() if compra else "",
+            take_profit=self._take_profit.get() if compra else "")
+
+    def hay_posicion_elegida(self) -> bool:
+        return self._posicion is not None
+
+    def orden_pendiente_elegida(self) -> Optional[int]:
+        iid = self._tabla_pendientes.seleccionado()
+        return int(iid) if iid in self._pendientes else None
+
+    def velocidad(self) -> Tuple[int, int]:
+        """(milisegundos entre avances, velas por avance)."""
+        clave = self._velocidad.obtener() or _VELOCIDAD_POR_OMISION
+        _k, _t, ms, pasos = next(v for v in _VELOCIDADES if v[0] == clave)
+        return ms, pasos
+
+    def pausar_en_eventos(self) -> bool:
+        return bool(self._pausar_en_eventos.get())
+
+    @property
+    def ocupado(self) -> bool:
+        return self._boton_enviar.ocupado
+
+    def confirmar(self, mensaje: str) -> bool:
+        return messagebox.askyesno("Confirmar", mensaje, parent=self._padre_aviso())
+
+    def confirmar_orden(self) -> bool:
+        s = self.solicitud()
+        accion = "la compra" if s.lado == LadoOrden.COMPRA else "la venta"
+        como = ("con límite en %s" % s.precio_limite.strip()) if s.tipo == TipoOrden.LIMITE else "al precio de mercado"
+        return self.confirmar("¿Confirmas %s de %s %s %s?" % (accion, s.cantidad.strip(), self._ticker, como))
+
+    # ------------------------------------------- lo que el controlador ordena
+    def establecer_ocupado(self, ocupado: bool) -> None:
+        self._boton_enviar.establecer_ocupado(ocupado)
+        self._actualizar_botones()
+
+    def establecer_avanzando(self, avanzando: bool) -> None:
+        """Mientras se piden velas, los botones de avanzar esperan (así no se pisan dos avances)."""
+        for boton in (self._boton_uno, self._boton_diez):
+            boton.configure(state="disabled" if avanzando else "normal")
+
+    def establecer_reproduciendo(self, reproduciendo: bool) -> None:
+        self._boton_reproducir.establecer_texto("Pausar" if reproduciendo else "▶ Reproducir")
+        self._boton_reproducir.configure(bootstyle=ButtonStyle.PRIMARY if reproduciendo else ButtonStyle.SUCCESS)
+
+    def mostrar_sin_sesion(self) -> None:
+        self._sesion.pack_forget()
+        self._vacio.pack(fill="both", expand=True)
+
+    def mostrar_estado(self, e: EstadoReplay) -> None:
+        if not self._sesion.winfo_ismapped():
+            self._vacio.pack_forget()
+            self._sesion.pack(fill="both", expand=True)
+        s = e.sesion
+        self._ticker, self._intervalo, self._moneda = s.ticker, s.intervalo, s.moneda
+        self._titulo.configure(text="Replay · %s · velas de %s" % (s.ticker, s.intervalo.value))
+        self._fecha.configure(text="Fecha del replay: %s" % fecha_hora(s.momento_actual))
+        self._precio_actual.configure(text="%s %s" % (precio(e.precio), s.moneda))
+        self._grafico.establecer_datos(e.datos, s.intervalo)
+        self._progreso.configure(text="Vela %s de %s" % (unidades(Decimal(e.revelada)), unidades(Decimal(e.total))))
+        self._barra.configure(value=(e.revelada / e.total * 100) if e.total else 0)
+        self._mostrar_resumen(e.operar.resumen)
+        self.mostrar_patrimonio(e.operar.patrimonio)
+        self._mostrar_posiciones(e.operar.posiciones)
+        self._mostrar_pendientes(e.operar.pendientes)
+        self._mostrar_historial(e.operar.historial)
+        self.establecer_avanzando(e.al_final)
+
+    def mostrar_patrimonio(self, valor: Optional[Decimal]) -> None:
+        self._patrimonio.configure(text="—" if valor is None else dinero(valor, self._moneda))
+
+    def mostrar_eventos(self, eventos: List[str]) -> None:
+        """La última cosa que pasó en la cuenta durante el avance (una orden ejecutada, un stop-loss...)."""
+        self._evento.configure(text=" · ".join(eventos[-2:]))
+
+    def limpiar_eventos(self) -> None:
+        self._evento.configure(text="")
+
+    def establecer_cantidad(self, cantidad: Decimal) -> None:
+        self._cantidad.set(unidades(cantidad))
+
+    def limpiar_cantidad(self) -> None:
+        self._cantidad.set("")
+
+    def mostrar_estimacion(self, e: Optional[Estimacion]) -> None:
+        self._est_error.configure(text="")
+        if e is None:
+            for etiqueta in self._est.values():
+                etiqueta.configure(text="—")
+            return
+        self._est["precio"].configure(text="%s %s" % (precio(e.precio), self._moneda))
+        self._est["monto"].configure(text=dinero(e.monto, self._moneda))
+        self._est["comision"].configure(text=dinero(e.comision, self._moneda))
+        self._est["total"].configure(text=dinero(e.total, self._moneda))
+        self._est["saldo"].configure(text=dinero(e.saldo_despues, self._moneda))
+        self._est["riesgo"].configure(
+            text="—" if e.riesgo is None else dinero(e.riesgo, self._moneda) + (
+                "" if e.riesgo_pct is None else " (%s)" % porcentaje(e.riesgo_pct)))
+        self._est["ganancia"].configure(
+            text="—" if e.ganancia is None else dinero(e.ganancia, self._moneda, con_signo=True))
+
+    def mostrar_error_estimacion(self, texto: str) -> None:
+        self.mostrar_estimacion(None)
+        self._est_error.configure(text=texto)
+
+    def mostrar_ejecucion(self, e: Ejecucion) -> None:
+        self._limpiar_orden()
+        self.mostrar_exito("%s ejecutada: %s %s a %s (comisión %s)." % (
+            "Compra" if e.lado == LadoOrden.COMPRA else "Venta", unidades(e.cantidad), e.ticker,
+            precio(e.precio), dinero(e.comision, self._moneda)))
+
+    def mostrar_pendiente(self, o: Orden) -> None:
+        self._limpiar_orden()
+        self.mostrar_exito("Orden límite enviada: %s de %s %s a %s. Se ejecutará cuando una vela llegue a ese precio." % (
+            "compra" if o.lado == LadoOrden.COMPRA else "venta", unidades(o.cantidad), o.ticker,
+            precio(o.precio_limite)))
+
+    # ----------------------------------------------------- ventanas emergentes
+    def _padre_aviso(self):
+        return self._dialogo if self._dialogo is not None and self._dialogo.esta_viva() else self
+
+    def abrir_nueva_sesion(self, opciones: List[OpcionActivo]) -> None:
+        if self._dialogo is not None and self._dialogo.esta_viva():
+            return
+        self._dialogo = NuevaSesionDialog(self, opciones, al_comenzar=lambda *datos: self._llamar("al_comenzar", *datos))
+
+    def establecer_ocupado_dialogo(self, ocupado: bool) -> None:
+        if isinstance(self._dialogo, NuevaSesionDialog) and self._dialogo.esta_viva():
+            self._dialogo.establecer_ocupado(ocupado)
+
+    def mostrar_errores_dialogo(self, errores: Dict[str, str]) -> None:
+        if self._dialogo is not None and self._dialogo.esta_viva():
+            self._dialogo.mostrar_errores(errores)
+        else:
+            for texto in errores.values():
+                self.mostrar_error(texto)
+
+    def limpiar_errores_dialogo(self) -> None:
+        if self._dialogo is not None and self._dialogo.esta_viva():
+            self._dialogo.limpiar_errores()
+
+    def cerrar_dialogo(self) -> None:
+        if self._dialogo is not None and self._dialogo.esta_viva():
+            self._dialogo.destroy()
+        self._dialogo = None
+
+    def mostrar_resultado(self, r: ResultadoReplay) -> None:
+        self._dialogo = ResultadoDialog(self, r)
+
+    def _abrir_proteccion(self) -> None:
+        v = self._posicion
+        if v is None:
+            return
+        p = v.posicion
+        self._dialogo = EditarProteccionDialog(
+            self, p.id_activo, v.ticker,
+            "" if p.stop_loss is None else unidades(p.stop_loss),
+            "" if p.take_profit is None else unidades(p.take_profit),
+            al_guardar=lambda _id, sl, tp: self._llamar("al_guardar_proteccion", sl, tp))
+
+    # --------------------------------------------------------------- interno
+    def _opciones(self) -> OpcionesGrafico:
+        return OpcionesGrafico(visibles=int(self._velas.obtener()),
+                               **{clave: var.get() for clave, var in self._indicadores.items()})
+
+    def _pulsar_opciones(self) -> None:
+        self._grafico.establecer_opciones(self._opciones())
+
+    def _mostrar_resumen(self, r: Optional[ResumenOperar]) -> None:
+        if r is None:
+            return
+        a, p = r.item.activo, r.posicion
+        self._saldo.configure(text=dinero(r.saldo_disponible, r.moneda))
+        if p is None:
+            self._tenencia.configure(text="Aún no tienes %s" % a.ticker)
+            self._pnl.configure(text="")
+        else:
+            self._tenencia.configure(text="Tienes %s %s" % (unidades(p.cantidad), a.ticker))
+            if r.ganancia is None:
+                self._pnl.configure(text="")
+            else:
+                self._pnl.configure(
+                    text="P&L %s (%s)" % (dinero(r.ganancia, r.moneda, con_signo=True),
+                                          porcentaje(r.ganancia_pct, con_signo=True)),
+                    bootstyle=Colors.DANGER if r.ganancia < 0 else Colors.SUCCESS)
+        texto = "Comisión (%s)" % porcentaje(r.comision_pct)
+        if r.deslizamiento_pct > 0:
+            texto += " + desliz. %s" % porcentaje(r.deslizamiento_pct)
+        self._est_titulos["comision"].configure(text=texto)
+
+    def _mostrar_posiciones(self, posiciones: List[PosicionValorada]) -> None:
+        self._posicion = posiciones[0] if posiciones else None
+        filas = []
+        for v in posiciones:
+            p = v.posicion
+            niveles = (_niveles(p.stop_loss), _niveles(p.take_profit))
+            if v.ganancia is None:
+                valores, etiqueta = (unidades(p.cantidad), precio(p.precio_promedio_entrada), "—", "—", "—", "—") + niveles, ""
+            else:
+                valores = (unidades(p.cantidad), precio(p.precio_promedio_entrada), precio(v.precio_actual),
+                           dinero(v.valor, v.moneda), dinero(v.ganancia, v.moneda, con_signo=True),
+                           porcentaje(v.ganancia_pct, con_signo=True)) + niveles
+                etiqueta = "alza" if v.ganancia > 0 else "baja" if v.ganancia < 0 else ""
+            filas.append((str(p.id_activo), valores, etiqueta))
+        self._tabla_posicion.establecer_filas(filas)
+        self._cuaderno.tab(self._tab_posicion, text="Posición (%d)" % len(posiciones))
+        self._actualizar_botones()
+
+    def _mostrar_pendientes(self, ordenes: List[Orden]) -> None:
+        self._pendientes = {str(o.id_orden): o for o in ordenes}
+        self._tabla_pendientes.establecer_filas([
+            (str(o.id_orden),
+             (str(o.id_orden), "Compra" if o.lado == LadoOrden.COMPRA else "Venta", _TIPO[o.tipo],
+              unidades(o.cantidad), precio(o.precio_limite), _niveles(o.stop_loss), _niveles(o.take_profit)),
+             "alza" if o.lado == LadoOrden.COMPRA else "baja")
+            for o in ordenes])
+        self._cuaderno.tab(self._tab_pendientes, text="Órdenes pendientes (%d)" % len(ordenes))
+        self._actualizar_botones()
+
+    def _mostrar_historial(self, ordenes: List[Orden]) -> None:
+        self._tabla_historial.establecer_filas([
+            (str(o.id_orden),
+             (fecha_hora(o.ejecutada_en or o.cancelada_en or o.creada_en),
+              "Compra" if o.lado == LadoOrden.COMPRA else "Venta", _TIPO[o.tipo], unidades(o.cantidad),
+              "—" if o.precio_promedio is None else precio(o.precio_promedio),
+              dinero(o.comision_total, self._moneda), _ESTADO[o.estado], o.motivo_rechazo or ""),
+             "alza" if o.lado == LadoOrden.COMPRA else "baja")
+            for o in ordenes])
+
+    def _limpiar_orden(self) -> None:
+        for variable in (self._cantidad, self._limite, self._stop_loss, self._take_profit):
+            variable.set("")
+
+    def _actualizar_lado(self) -> None:
+        compra = self.lado() == LadoOrden.COMPRA
+        self._boton_enviar.establecer_texto("Enviar orden de compra" if compra else "Enviar orden de venta")
+        self._boton_enviar.configure(bootstyle=ButtonStyle.SUCCESS_OUTLINE if compra else ButtonStyle.DANGER_OUTLINE)
+        self._est_titulos["total"].configure(text="Total a pagar" if compra else "Recibirás")
+
+    def _actualizar_campos(self) -> None:
+        """Muestra solo lo que aplica: el precio límite en las órdenes límite; stop-loss y take-profit al comprar;
+        la nota y la ganancia estimada al vender."""
+        limite = self._tipo.obtener() == TipoOrden.LIMITE.value
+        compra = self.lado() == LadoOrden.COMPRA
+        if limite:
+            self._marco_tipo.grid_configure(columnspan=1, padx=(0, Spacing.XS))
+            self._marco_limite.grid()
+        else:
+            self._marco_limite.grid_remove()
+            self._marco_tipo.grid_configure(columnspan=2, padx=0)
+        for bloque in (self._marco_niveles, self._nota_venta):
+            bloque.pack_forget()
+        if compra:
+            self._marco_niveles.pack(fill="x", pady=(Spacing.MD, 0), before=self._tarjeta_resumen)
+        else:
+            self._nota_venta.pack(anchor="w", pady=(Spacing.MD, 0), before=self._tarjeta_resumen)
+        for clave, visible in (("riesgo", compra), ("ganancia", not compra)):
+            if visible:
+                self._est_titulos[clave].grid()
+                self._est[clave].grid()
+            else:
+                self._est_titulos[clave].grid_remove()
+                self._est[clave].grid_remove()
+        self._est_titulos["precio"].configure(text="Precio límite" if limite else "Precio de ejecución")
+
+    def _fijar_reparto(self) -> None:
+        try:
+            alto = self._centro.winfo_height()
+            if alto > 1:
+                self._centro.sashpos(0, int(alto * _PROPORCION_GRAFICO))
+        except Exception:   # la ventana aún no tiene tamaño; el reparto por pesos queda igual
+            pass
+
+    def _actualizar_botones(self) -> None:
+        libre = not self._boton_enviar.ocupado
+        self._boton_cerrar.configure(state="normal" if libre and self._posicion is not None else "disabled")
+        self._boton_proteccion.configure(state="normal" if libre and self._posicion is not None else "disabled")
+        self._boton_cancelar.configure(
+            state="normal" if libre and self._tabla_pendientes.seleccionado() in self._pendientes else "disabled")
+
+    # --------------------------------------------------------- eventos de la UI
+    def _pulsar_lado(self) -> None:
+        self._actualizar_lado()
+        self._actualizar_campos()
+        self._llamar("al_cambiar_lado")
+        self._llamar("al_cambiar_orden")
+
+    def _pulsar_tipo(self) -> None:
+        self._actualizar_campos()
+        self._llamar("al_cambiar_orden")

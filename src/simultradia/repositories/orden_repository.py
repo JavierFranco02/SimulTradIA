@@ -45,8 +45,11 @@ class OrdenRepository:
                                   " ORDER BY o.creada_en DESC, o.id_orden DESC", (id_cuenta,))
 
     def listar_pendientes_todas(self, conn) -> List[Orden]:
-        """De TODAS las cuentas (lo que revisa el worker)."""
-        return self._listar(conn, " WHERE o.estado = 'pendiente' ORDER BY o.id_orden", ())
+        """De TODAS las cuentas reales (lo que revisa el worker). Las de Replay las evalúa el propio Replay,
+        con las velas de su rango pasado: aquí el precio es el de hoy y no tendría sentido."""
+        return self._listar(
+            conn, " JOIN cuentas_simuladas c ON c.id_cuenta = o.id_cuenta"
+                  " WHERE o.estado = 'pendiente' AND NOT c.es_replay ORDER BY o.id_orden", ())
 
     def marcar_ejecutada(self, conn, id_orden: int, precio: Decimal, comision: Decimal, ahora: datetime) -> None:
         with conn.cursor() as cur:

@@ -78,10 +78,13 @@ class BinanceCliente:
             )
         return resultado
 
-    def obtener_velas(self, ticker: str, intervalo: IntervaloVela, desde: datetime) -> List[Vela]:
-        """Velas de `intervalo` desde `desde` hasta ahora (pide en tandas de 1000)."""
+    def obtener_velas(self, ticker: str, intervalo: IntervaloVela, desde: datetime,
+                      hasta: Optional[datetime] = None) -> List[Vela]:
+        """Velas de `intervalo` desde `desde` hasta ahora (pide en tandas de 1000). Con `hasta`, solo las que
+        empiezan antes de ese momento (Replay pide un rango pasado)."""
         api = self._api()
         inicio_ms = int(desde.timestamp() * 1000)
+        fin_ms = None if hasta is None else int(hasta.timestamp() * 1000)
         filas: list = []
         while True:
             tanda = self._llamar(lambda: api.fetch_ohlcv(
@@ -89,9 +92,11 @@ class BinanceCliente:
             if not tanda:
                 break
             filas.extend(tanda)
-            if len(tanda) < _VELAS_POR_LLAMADA:
+            if len(tanda) < _VELAS_POR_LLAMADA or (fin_ms is not None and tanda[-1][0] >= fin_ms):
                 break
             inicio_ms = tanda[-1][0] + 1
+        if fin_ms is not None:
+            filas = [f for f in filas if f[0] < fin_ms]
         return [
             Vela(
                 momento=datetime.fromtimestamp(f[0] / 1000, tz=timezone.utc),

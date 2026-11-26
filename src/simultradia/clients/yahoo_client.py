@@ -126,13 +126,17 @@ class YahooCliente:
             auto_adjust=False, progress=False, threads=True))
         return cotizaciones_desde_descarga(descarga, tickers, datetime.now(timezone.utc))
 
-    def obtener_velas(self, ticker: str, intervalo: IntervaloVela, desde: datetime) -> List[Vela]:
+    def obtener_velas(self, ticker: str, intervalo: IntervaloVela, desde: datetime,
+                      hasta: Optional[datetime] = None) -> List[Vela]:
         if intervalo not in _INTERVALOS_YAHOO:
             raise ErrorServicioExterno("Yahoo Finance no entrega velas de %s." % intervalo.value)
         limite = _MAX_DIAS.get(intervalo)
         if limite:
             desde = max(desde, datetime.now(timezone.utc) - timedelta(days=limite))
+        pedido = {"start": desde.astimezone(timezone.utc).strftime("%Y-%m-%d")}
+        if hasta is not None:       # Yahoo deja el día final fuera: se pide un día más y se recorta abajo
+            pedido["end"] = (hasta.astimezone(timezone.utc) + timedelta(days=1)).strftime("%Y-%m-%d")
         historial = self._llamar(lambda: self._yf().Ticker(ticker).history(
-            start=desde.astimezone(timezone.utc).strftime("%Y-%m-%d"),
-            interval=_INTERVALOS_YAHOO[intervalo], auto_adjust=False, actions=False))
-        return velas_desde_historial(historial, intervalo)
+            interval=_INTERVALOS_YAHOO[intervalo], auto_adjust=False, actions=False, **pedido))
+        velas = velas_desde_historial(historial, intervalo)
+        return velas if hasta is None else [v for v in velas if v.momento < hasta]

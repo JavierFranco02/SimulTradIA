@@ -22,9 +22,12 @@ class PosicionRepository:
             return [self._a_entidad(fila) for fila in cur.fetchall()]
 
     def listar_protegidas(self, conn) -> List[Posicion]:
-        """De TODAS las cuentas: las posiciones con stop-loss o take-profit (lo que revisa el worker)."""
+        """De TODAS las cuentas reales: las posiciones con stop-loss o take-profit (lo que revisa el worker).
+        Las de las cuentas de Replay se evalúan dentro del Replay."""
         with conn.cursor() as cur:
-            cur.execute(_SELECT + " WHERE stop_loss IS NOT NULL OR take_profit IS NOT NULL ORDER BY id_posicion")
+            cur.execute(_SELECT + " WHERE (stop_loss IS NOT NULL OR take_profit IS NOT NULL)"
+                        " AND id_cuenta NOT IN (SELECT id_cuenta FROM cuentas_simuladas WHERE es_replay)"
+                        " ORDER BY id_posicion")
             return [self._a_entidad(fila) for fila in cur.fetchall()]
 
     def insertar(self, conn, p: Posicion) -> Posicion:

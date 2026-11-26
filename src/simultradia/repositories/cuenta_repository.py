@@ -26,6 +26,23 @@ class CuentaRepository:
         cuenta.creada_en = fila.creada_en
         return cuenta
 
+    def insertar_replay(self, conn, cuenta: CuentaSimulada) -> CuentaSimulada:
+        """La cuenta propia de una sesión de Replay (es_replay): Operar, Portafolio y el worker no la ven.
+        Comisión y deslizamiento quedan en los valores por omisión de la base."""
+        with conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO cuentas_simuladas
+                       (id_usuario, nombre, moneda, capital_inicial, saldo_disponible, es_replay)
+                   VALUES (%s, %s, %s, %s, %s, TRUE)
+                   RETURNING id_cuenta""",
+                (cuenta.id_usuario, cuenta.nombre, cuenta.moneda, cuenta.capital_inicial, cuenta.saldo_disponible))
+            cuenta.id_cuenta = cur.fetchone().id_cuenta
+        return cuenta
+
+    def desactivar(self, conn, id_cuenta: int) -> None:
+        with conn.cursor() as cur:
+            cur.execute("UPDATE cuentas_simuladas SET activa = FALSE WHERE id_cuenta = %s", (id_cuenta,))
+
     def buscar_de_usuario(self, conn, id_usuario: int, bloquear: bool = False) -> Optional[CuentaSimulada]:
         """La cuenta con la que opera el usuario (activa y no de replay).
 

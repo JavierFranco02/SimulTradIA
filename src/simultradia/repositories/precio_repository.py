@@ -75,6 +75,64 @@ class PrecioRepository:
                 template="(%s, %s::intervalo_vela, %s, %s, %s, %s, %s, %s)",
             )
 
+    def reemplazar_velas_en_rango(self, conn, id_activo: int, intervalo: IntervaloVela,
+                                  velas: List[Vela]) -> None:
+        """Como `reemplazar_velas`, pero borra SOLO entre la primera y la última vela recibidas.
+        Es para descargas de un rango pasado (Replay): `reemplazar_velas` borra también todo lo POSTERIOR,
+        que aquí sería historia guardada que no se descargó de nuevo."""
+        if not velas:
+            return
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM precios_velas WHERE id_activo = %s AND intervalo = %s "
+                        "AND momento BETWEEN %s AND %s",
+                        (id_activo, intervalo.value, min(v.momento for v in velas), max(v.momento for v in velas)))
+            execute_values(
+                cur,
+                """INSERT INTO precios_velas
+                       (id_activo, intervalo, momento, apertura, maximo, minimo, cierre, volumen)
+                   VALUES %s""",
+                [(id_activo, intervalo.value, v.momento, v.apertura, v.maximo, v.minimo,
+                  v.cierre, v.volumen) for v in velas],
+                template="(%s, %s::intervalo_vela, %s, %s, %s, %s, %s, %s)",
+            )
+
+    def buscar_velas_hasta(self, conn, id_activo: int, intervalo: IntervaloVela, hasta: datetime,
+                           limite: int) -> List[Vela]:
+        """Las últimas `limite` velas que empiezan en `hasta` o antes, de la más vieja a la más nueva."""
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT momento, apertura, maximo, minimo, cierre, volumen FROM (
+                       SELECT momento, apertura, maximo, minimo, cierre, volumen
+                       FROM precios_velas
+                       WHERE id_activo = %s AND intervalo = %s AND momento <= %s
+                       ORDER BY momento DESC LIMIT %s
+                   ) ultimas ORDER BY momento""",
+                (id_activo, intervalo.value, hasta, limite),
+            )
+            return [Vela(f.momento, f.apertura, f.maximo, f.minimo, f.cierre, f.volumen)
+                    for f in cur.fetchall()]
+
+    def buscar_velas_despues(self, conn, id_activo: int, intervalo: IntervaloVela, despues_de: datetime,
+                             antes_de: datetime, limite: int) -> List[Vela]:
+        """Hasta `limite` velas con momento > `despues_de` y < `antes_de`, de la más vieja a la más nueva."""
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT momento, apertura, maximo, minimo, cierre, volumen FROM precios_velas
+                   WHERE id_activo = %s AND intervalo = %s AND momento > %s AND momento < %s
+                   ORDER BY momento LIMIT %s""",
+                (id_activo, intervalo.value, despues_de, antes_de, limite),
+            )
+            return [Vela(f.momento, f.apertura, f.maximo, f.minimo, f.cierre, f.volumen)
+                    for f in cur.fetchall()]
+
+    def contar_velas_entre(self, conn, id_activo: int, intervalo: IntervaloVela, desde: datetime,
+                           hasta: datetime) -> int:
+        """Cuántas velas hay con momento >= `desde` y <= `hasta`."""
+        with conn.cursor() as cur:
+            cur.execute("SELECT COUNT(*) AS total FROM precios_velas WHERE id_activo = %s AND intervalo = %s "
+                        "AND momento >= %s AND momento <= %s", (id_activo, intervalo.value, desde, hasta))
+            return cur.fetchone().total
+
     def buscar_velas(self, conn, id_activo: int, intervalo: IntervaloVela, limite: int) -> List[Vela]:
         """Las últimas `limite` velas, de la más vieja a la más nueva."""
         with conn.cursor() as cur:
