@@ -39,6 +39,11 @@ class CuentaRepository:
             cuenta.id_cuenta = cur.fetchone().id_cuenta
         return cuenta
 
+    def eliminar(self, conn, id_cuenta: int) -> None:
+        """Borra la cuenta y, en cascada, todo lo suyo (en Replay: la sesión, su curva y sus operaciones)."""
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM cuentas_simuladas WHERE id_cuenta = %s", (id_cuenta,))
+
     def desactivar(self, conn, id_cuenta: int) -> None:
         with conn.cursor() as cur:
             cur.execute("UPDATE cuentas_simuladas SET activa = FALSE WHERE id_cuenta = %s", (id_cuenta,))

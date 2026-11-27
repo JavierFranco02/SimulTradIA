@@ -4,7 +4,7 @@ from typing import List, Optional, Sequence
 
 from psycopg2.extras import execute_values
 
-from simultradia.domain.entities.sesion_replay_entity import EN_CURSO, FINALIZADA, SesionReplay
+from simultradia.domain.entities.sesion_replay_entity import EN_CURSO, FINALIZADA, ResumenSesion, SesionReplay
 from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
 from simultradia.domain.enums import IntervaloVela
 
@@ -12,6 +12,14 @@ _SELECT = """SELECT s.id_sesion, s.id_usuario, s.id_cuenta, s.id_activo, s.inter
                     s.fecha_inicio, s.fecha_fin, s.momento_actual, s.estado, s.creada_en, s.finalizada_en,
                     a.ticker, a.nombre AS nombre_activo, a.moneda
              FROM sesiones_replay s JOIN activos a ON a.id_activo = s.id_activo"""
+
+# Las columnas del resumen solo se piden al listar el historial: abrir o jugar una sesión no las necesita.
+_SELECT_RESUMEN = """SELECT s.id_sesion, s.id_usuario, s.id_cuenta, s.id_activo, s.intervalo::text AS intervalo,
+                            s.fecha_inicio, s.fecha_fin, s.momento_actual, s.estado, s.creada_en, s.finalizada_en,
+                            a.ticker, a.nombre AS nombre_activo, a.moneda,
+                            s.capital_inicial, s.patrimonio_final, s.rentabilidad_pct, s.buscar_mantener_pct,
+                            s.caida_maxima_pct, s.total_operaciones, s.operaciones_ganadoras
+                     FROM sesiones_replay s JOIN activos a ON a.id_activo = s.id_activo"""
 
 
 class SesionReplayRepository:
@@ -42,10 +50,39 @@ class SesionReplayRepository:
             cur.execute("UPDATE sesiones_replay SET momento_actual = %s WHERE id_sesion = %s",
                         (momento, id_sesion))
 
-    def marcar_finalizada(self, conn, id_sesion: int, ahora: datetime) -> None:
+    def marcar_finalizada(self, conn, id_sesion: int, ahora: datetime, resumen: ResumenSesion) -> None:
+        """Deja la sesión terminada y guarda en su fila cómo le fue."""
         with conn.cursor() as cur:
-            cur.execute("UPDATE sesiones_replay SET estado = %s, finalizada_en = %s WHERE id_sesion = %s",
-                        (FINALIZADA, ahora, id_sesion))
+            cur.execute(
+                """UPDATE sesiones_replay
+                   SET estado = %s, finalizada_en = %s, capital_inicial = %s, patrimonio_final = %s,
+                       rentabilidad_pct = %s, buscar_mantener_pct = %s, caida_maxima_pct = %s,
+                       total_operaciones = %s, operaciones_ganadoras = %s
+                   WHERE id_sesion = %s""",
+                (FINALIZADA, ahora, resumen.capital_inicial, resumen.patrimonio_final, resumen.rentabilidad_pct,
+                 resumen.buscar_mantener_pct, resumen.caida_maxima_pct, resumen.total_operaciones,
+                 resumen.operaciones_ganadoras, id_sesion))
+
+    def listar_finalizadas(self, conn, id_usuario: int, limite: int = 100) -> List[SesionReplay]:
+        """Las sesiones terminadas del usuario, la más reciente primero."""
+        with conn.cursor() as cur:
+            cur.execute(_SELECT_RESUMEN + " WHERE s.id_usuario = %s AND s.estado = %s "
+                        "ORDER BY s.finalizada_en DESC, s.id_sesion DESC LIMIT %s",
+                        (id_usuario, FINALIZADA, limite))
+            return [self._a_entidad(f, con_resumen=True) for f in cur.fetchall()]
+
+    def buscar_finalizada(self, conn, id_usuario: int, id_sesion: int) -> Optional[SesionReplay]:
+        with conn.cursor() as cur:
+            cur.execute(_SELECT_RESUMEN + " WHERE s.id_sesion = %s AND s.id_usuario = %s AND s.estado = %s",
+                        (id_sesion, id_usuario, FINALIZADA))
+            fila = cur.fetchone()
+        return self._a_entidad(fila, con_resumen=True) if fila else None
+
+    def reemplazar_puntos(self, conn, id_sesion: int, puntos: Sequence[SnapshotPortafolio]) -> None:
+        """Cambia la curva guardada por `puntos` (al terminar se guarda reducida)."""
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM sesiones_replay_curva WHERE id_sesion = %s", (id_sesion,))
+        self.insertar_puntos(conn, id_sesion, puntos)
 
     def insertar_puntos(self, conn, id_sesion: int, puntos: Sequence[SnapshotPortafolio]) -> None:
         """Agrega puntos a la curva de capital (un punto por vela revelada)."""
@@ -69,10 +106,17 @@ class SesionReplayRepository:
                                        f.patrimonio_total) for f in cur.fetchall()]
 
     @staticmethod
-    def _a_entidad(f) -> SesionReplay:
+    def _a_entidad(f, con_resumen: bool = False) -> SesionReplay:
+        resumen = None
+        if con_resumen and f.capital_inicial is not None:       # las terminadas antes del historial no lo tienen
+            resumen = ResumenSesion(
+                capital_inicial=f.capital_inicial, patrimonio_final=f.patrimonio_final,
+                rentabilidad_pct=f.rentabilidad_pct, buscar_mantener_pct=f.buscar_mantener_pct,
+                caida_maxima_pct=f.caida_maxima_pct, total_operaciones=f.total_operaciones,
+                operaciones_ganadoras=f.operaciones_ganadoras)
         return SesionReplay(
             id_sesion=f.id_sesion, id_usuario=f.id_usuario, id_cuenta=f.id_cuenta, id_activo=f.id_activo,
             intervalo=IntervaloVela(f.intervalo), fecha_inicio=f.fecha_inicio, fecha_fin=f.fecha_fin,
             momento_actual=f.momento_actual, estado=f.estado, creada_en=f.creada_en,
             finalizada_en=f.finalizada_en, ticker=f.ticker, nombre_activo=f.nombre_activo,
-            moneda=f.moneda.strip())
+            moneda=f.moneda.strip(), resumen=resumen)

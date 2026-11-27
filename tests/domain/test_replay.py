@@ -6,7 +6,7 @@ from decimal import Decimal as D
 from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoOrden
 from simultradia.domain.reglas.replay import (
-    TOPE_VELAS, limite_en_vela, primer_dia_disponible, proteccion_en_vela, resumen_del_periodo, validar_rango,
+    TOPE_VELAS, limite_en_vela, primer_dia_disponible, proteccion_en_vela, reducir_curva, resumen_del_periodo, validar_rango,
     velas_estimadas)
 
 AHORA = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
@@ -122,6 +122,21 @@ class PruebasResumenPeriodo(unittest.TestCase):
         self.assertEqual(r.cambio_pct, D("10"))
         self.assertEqual(r.volumen, D("2100"))
         self.assertIsNone(resumen_del_periodo([], H1, cripto=False))
+
+
+class PruebasReducirCurva(unittest.TestCase):
+    def test_con_pocos_puntos_no_toca_nada(self):
+        self.assertEqual(reducir_curva(list(range(10)), 300), list(range(10)))
+
+    def test_deja_el_maximo_con_el_primero_y_el_ultimo_en_orden(self):
+        r = reducir_curva(list(range(1000)), 300)
+        self.assertEqual(len(r), 300)
+        self.assertEqual((r[0], r[-1]), (0, 999))
+        self.assertEqual(r, sorted(set(r)))
+
+    def test_caso_limite(self):
+        self.assertEqual(reducir_curva(list(range(7)), 2), [0, 6])
+        self.assertEqual(reducir_curva([], 300), [])
 
 
 if __name__ == "__main__":

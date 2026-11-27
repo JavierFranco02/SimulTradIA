@@ -1,6 +1,7 @@
 """Controlador de Replay: abre o reanuda la sesión, avanza las velas (a mano o reproduciendo) y lanza las órdenes.
 
-  - Al abrir pide el estado de la sesión en curso; si no hay ninguna, abre la ventana de «Nueva sesión».
+  - Al abrir pide el estado de la sesión en curso; si no hay ninguna, abre la ventana de «Nueva sesión» y pide el
+    historial de sesiones terminadas (que se ve en la pantalla de invitación: ver el resultado de una o eliminarla).
   - «Reproducir» avanza solo, a la velocidad elegida: pide un avance, espera su respuesta y programa el siguiente
     (nunca hay dos avances a la vez). Se pausa sola al llegar al final y, si el usuario lo pidió, cuando una orden
     límite o un stop-loss / take-profit se ejecuta.
@@ -25,13 +26,14 @@ class ReplayController(PanelController):
         self._al_final = False
         self._abriendo = False            # ya se pidió la lista de activos para la ventana de nueva sesión
         self._creando = False             # ya se pidió crear una sesión y la respuesta no ha llegado
+        self._viendo = False              # ya se pidió el detalle de una sesión del historial
         vista.vincular_acciones(
             al_nueva_sesion=self.nueva_sesion, al_comenzar=self.comenzar, al_reproducir=self.alternar_reproduccion,
             al_avanzar=self.avanzar, al_cambiar_velocidad=self._cambiar_velocidad,
             al_cambiar_orden=self._actualizar_estimacion, al_cambiar_lado=self.cambiar_lado,
             al_porcentaje=self.elegir_porcentaje, al_enviar=self.enviar, al_cerrar_posicion=self.cerrar_posicion,
             al_cancelar_orden=self.cancelar_orden, al_guardar_proteccion=self.guardar_proteccion,
-            al_terminar=self.terminar)
+            al_terminar=self.terminar, al_ver_sesion=self.ver_sesion, al_eliminar_sesion=self.eliminar_sesion)
 
     def cargar(self) -> None:
         """Pide la sesión en curso; si no hay, ofrece empezar una."""
@@ -66,6 +68,46 @@ class ReplayController(PanelController):
         self._pausar()
         actor = self._session.usuario
         self._lanzar(lambda: self._servicio.terminar(actor), self._al_terminada)
+
+    # ---------------------------------------------------------------- historial
+    def _pedir_historial(self) -> None:
+        actor = self._session.usuario
+        self._ejecutar(lambda: self._servicio.listar_historial(actor), al_terminar=self._al_historial,
+                       al_fallar=lambda error: self._avisar_una_vez("historial", error))
+
+    def _al_historial(self, sesiones) -> None:
+        self._recuperado("historial")
+        self._vista.mostrar_historial(sesiones)
+
+    def ver_sesion(self, id_sesion: str) -> None:
+        """Abre el resultado de una sesión terminada (el mismo cuadro que se vio al terminarla)."""
+        if self._viendo or not id_sesion:
+            return
+        self._viendo = True
+        actor = self._session.usuario
+        self._ejecutar(lambda: self._servicio.detalle(actor, int(id_sesion)), al_terminar=self._al_detalle,
+                       al_fallar=self._al_fallar_detalle)
+
+    def _al_detalle(self, resultado) -> None:
+        self._viendo = False
+        self._vista.mostrar_resultado(resultado)
+
+    def _al_fallar_detalle(self, error: Exception) -> None:
+        self._viendo = False
+        self._al_fallar(error)
+
+    def eliminar_sesion(self, id_sesion: str) -> None:
+        if not id_sesion or self._vista.ocupado:
+            return
+        if not self._vista.confirmar("¿Eliminar esta sesión del historial? Se borran su resultado, sus operaciones y su "
+                                     "curva. No se puede deshacer."):
+            return
+        actor = self._session.usuario
+        self._lanzar(lambda: self._servicio.eliminar_sesion(actor, int(id_sesion)), self._al_eliminada)
+
+    def _al_eliminada(self, _resultado) -> None:
+        self._vista.establecer_ocupado(False)
+        self._pedir_historial()
 
     # ------------------------------------------------------------ reproducción
     def avanzar(self, pasos: int) -> None:
@@ -210,6 +252,7 @@ class ReplayController(PanelController):
             self._pausar()
             self._al_final = False
             self._vista.mostrar_sin_sesion()
+            self._pedir_historial()
             if primera:
                 self.nueva_sesion()
             return

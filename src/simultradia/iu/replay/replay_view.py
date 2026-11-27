@@ -10,13 +10,15 @@ Vista pasiva: ReplayController le dice qué mostrar y recibe lo que el usuario p
 una invitación a empezar una.
 """
 import tkinter as tk
-from decimal import Decimal
+from datetime import timedelta
+from decimal import ROUND_HALF_UP, Decimal
 from tkinter import messagebox
 from typing import Callable, Dict, List, Optional, Tuple
 
 import ttkbootstrap as ttk
 
 from simultradia.domain.entities.orden_entity import Ejecucion, Orden
+from simultradia.domain.entities.sesion_replay_entity import SesionReplay
 from simultradia.domain.enums import EstadoOrden, IntervaloVela, LadoOrden, TipoOrden
 from simultradia.domain.reglas import indicadores as cfg
 from simultradia.domain.reglas.operaciones import Estimacion
@@ -50,6 +52,12 @@ _COLUMNAS_HISTORIAL = (
     ("cantidad", "Cantidad", 100, "e"), ("precio", "P. ejecución", 100, "e"), ("comision", "Comisión", 90, "e"),
     ("estado", "Estado", 90, "center"), ("nota", "Nota", 240, "w"),
 )
+_COLUMNAS_SESIONES = (
+    ("fecha", "Terminada", 130, "center"), ("activo", "Activo", 110, "w"), ("intervalo", "Velas", 70, "center"),
+    ("rango", "Rango repasado", 190, "center"), ("rentabilidad", "Rentabilidad", 100, "e"),
+    ("mantener", "Comprar y mantener", 140, "e"), ("caida", "Caída máx.", 90, "e"),
+    ("operaciones", "Operaciones", 100, "e"), ("acierto", "Acierto", 80, "e"),
+)
 _INTERVALO_TEXTO = {IntervaloVela.M15: "15 min", IntervaloVela.H1: "1 h", IntervaloVela.D1: "1 día"}
 _ANCHO_TICKET = 340
 _PROPORCION_GRAFICO = 0.66
@@ -66,6 +74,26 @@ _INDICADORES = (
     ("bollinger", "Bollinger", False), ("volumen", "Volumen", True),
     ("rsi", "RSI %d" % cfg.PERIODO_RSI, False), ("macd", "MACD", False),
 )
+
+
+def _fila_sesion(s: SesionReplay):
+    """Una fila del historial. Las sesiones muy antiguas (sin resumen guardado) muestran «—» en las cifras."""
+    ultimo_dia = s.fecha_fin - timedelta(microseconds=1)
+    rango = "%s – %s" % (s.fecha_inicio.strftime("%d/%m/%Y"), ultimo_dia.strftime("%d/%m/%Y"))
+    r = s.resumen
+    if r is None:
+        cifras, etiqueta = ("—", "—", "—", "—", "—"), ""
+    else:
+        mantener = "—" if r.buscar_mantener_pct is None else porcentaje(r.buscar_mantener_pct, con_signo=True)
+        acierto = "—"
+        if r.total_operaciones:
+            acierto = porcentaje((Decimal(r.operaciones_ganadoras) * 100 / r.total_operaciones).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP))
+        cifras = (porcentaje(r.rentabilidad_pct, con_signo=True), mantener, porcentaje(r.caida_maxima_pct),
+                  str(r.total_operaciones), acierto)
+        etiqueta = "alza" if r.rentabilidad_pct > 0 else "baja" if r.rentabilidad_pct < 0 else ""
+    return (str(s.id_sesion), (fecha_hora(s.finalizada_en), s.ticker, _INTERVALO_TEXTO.get(s.intervalo, s.intervalo.value),
+                               rango) + cifras, etiqueta)
 
 
 def _niveles(valor: Optional[Decimal]) -> str:
@@ -92,6 +120,7 @@ class ReplayView(PanelView):
                   ).pack(pady=(0, Spacing.MD))
         ActionButton(self._vacio, "Nueva sesión", lambda: self._llamar("al_nueva_sesion"),
                      estilo=ButtonStyle.SUCCESS).pack(ipady=6, ipadx=12)
+        self._crear_historial(self._vacio)
         self._vacio.pack(fill="both", expand=True)
 
         # --- con sesión
@@ -128,6 +157,35 @@ class ReplayView(PanelView):
         entrada = ttk.Entry(marco, textvariable=variable, font=Fonts.BODY)
         entrada.pack(fill="x")
         return marco, variable, entrada
+
+    def _crear_historial(self, padre) -> None:
+        """Las sesiones terminadas: se ven en la pantalla de invitación, solo si hay alguna."""
+        self._marco_historial = ttk.Frame(padre)
+        ttk.Label(self._marco_historial, text="Sesiones anteriores", font=Fonts.HEADING
+                  ).pack(anchor="w", pady=(Spacing.LG, Spacing.SM))
+        barra = ttk.Frame(self._marco_historial)
+        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
+        self._boton_ver = ActionButton(barra, "Ver resultado", lambda: self._con_sesion_elegida("al_ver_sesion"),
+                                       estilo=ButtonStyle.LIGHT_OUTLINE)
+        self._boton_ver.pack(side="left")
+        self._boton_eliminar = ActionButton(barra, "Eliminar", lambda: self._con_sesion_elegida("al_eliminar_sesion"),
+                                            estilo=ButtonStyle.DANGER_OUTLINE)
+        self._boton_eliminar.pack(side="left", padx=(Spacing.SM, 0))
+        self._tabla_sesiones = DataTable(self._marco_historial, _COLUMNAS_SESIONES)
+        self._tabla_sesiones.pack(fill="both", expand=True)
+        self._tabla_sesiones.al_doble_clic(lambda iid: self._llamar("al_ver_sesion", iid))
+
+    def _con_sesion_elegida(self, accion: str) -> None:
+        iid = self._tabla_sesiones.seleccionado()
+        if iid is not None:
+            self._llamar(accion, iid)
+
+    def mostrar_historial(self, sesiones: List[SesionReplay]) -> None:
+        if not sesiones:
+            self._marco_historial.pack_forget()
+            return
+        self._tabla_sesiones.establecer_filas([_fila_sesion(s) for s in sesiones])
+        self._marco_historial.pack(fill="both", expand=True, padx=Spacing.MD)
 
     def _crear_cabecera(self, padre) -> None:
         franja = ttk.Frame(padre)
@@ -348,7 +406,7 @@ class ReplayView(PanelView):
     def vincular_acciones(self, **acciones: Callable) -> None:
         """al_nueva_sesion, al_comenzar, al_reproducir, al_avanzar, al_cambiar_velocidad, al_cambiar_orden,
         al_cambiar_lado, al_porcentaje, al_enviar, al_cerrar_posicion, al_cancelar_orden, al_guardar_proteccion,
-        al_terminar."""
+        al_terminar, al_ver_sesion, al_eliminar_sesion."""
         self._acciones = acciones
 
     def _llamar(self, nombre: str, *argumentos) -> None:

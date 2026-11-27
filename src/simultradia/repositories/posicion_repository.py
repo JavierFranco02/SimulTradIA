@@ -66,6 +66,11 @@ class PosicionRepository:
             o.id_operacion_cerrada = cur.fetchone().id_operacion_cerrada
         return o
 
+    def eliminar_de_cuenta(self, conn, id_cuenta: int) -> None:
+        """Borra las posiciones abiertas de la cuenta (las operaciones ya cerradas no se tocan)."""
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM posiciones WHERE id_cuenta = %s", (id_cuenta,))
+
     def listar_operaciones_cerradas(self, conn, id_cuenta: int) -> List[OperacionCerrada]:
         """Todas las ventas de la cuenta, de la más nueva a la más vieja, con el ticker del activo."""
         with conn.cursor() as cur:

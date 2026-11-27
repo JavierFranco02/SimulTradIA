@@ -1,12 +1,25 @@
 """Una sesión de Replay: repasar un rango pasado de un activo, vela a vela (espejo de la tabla sesiones_replay)."""
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Optional
 
 from simultradia.domain.enums import IntervaloVela
 
 EN_CURSO = "en_curso"
 FINALIZADA = "finalizada"
+
+
+@dataclass(frozen=True)
+class ResumenSesion:
+    """Cómo terminó una sesión, guardado en su propia fila para listar el historial sin recalcular nada."""
+    capital_inicial: Decimal
+    patrimonio_final: Decimal
+    rentabilidad_pct: Decimal
+    buscar_mantener_pct: Optional[Decimal]
+    caida_maxima_pct: Decimal            # 0 o negativo
+    total_operaciones: int
+    operaciones_ganadoras: int
 
 
 @dataclass
@@ -25,3 +38,4 @@ class SesionReplay:
     ticker: Optional[str] = None      # estos tres solo vienen al leer la sesión
     nombre_activo: Optional[str] = None
     moneda: Optional[str] = None
+    resumen: Optional[ResumenSesion] = None      # solo en las sesiones terminadas (y no en las muy antiguas)

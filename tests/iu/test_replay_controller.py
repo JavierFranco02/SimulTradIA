@@ -42,6 +42,7 @@ class _VistaReplay(VistaPanelFalsa):
     def limpiar_errores_dialogo(self): self.eventos.append(("limpiar_errores_dialogo", ()))
     def cerrar_dialogo(self): self.eventos.append(("cerrar_dialogo", ()))
     def mostrar_resultado(self, resultado): self.eventos.append(("resultado", resultado))
+    def mostrar_historial(self, sesiones): self.eventos.append(("historial", list(sesiones or [])))
     def establecer_cantidad(self, cantidad): self.eventos.append(("cantidad", cantidad))
     def mostrar_estimacion(self, estimacion): self.eventos.append(("estimacion", estimacion))
     def mostrar_error_estimacion(self, texto): self.eventos.append(("error_estimacion", texto))
@@ -73,8 +74,30 @@ class PruebasReplayController(unittest.TestCase):
     # ------------------------------------------------------------------ cargar
     def test_cargar_sin_sesion_ofrece_empezar_una(self):
         self.armar(obtener_estado=None, listar_opciones=["OPCIONES"]).cargar()
-        self.assertEqual(self.vista.nombres(), ["sin_sesion", "nueva_sesion"])
+        self.assertEqual(self.vista.nombres(), ["sin_sesion", "historial", "nueva_sesion"])
         self.assertEqual(self.vista.ultimo("nueva_sesion"), ["OPCIONES"])
+
+    def test_sin_sesion_muestra_el_historial(self):
+        self.armar(obtener_estado=None, listar_opciones=[], listar_historial=["S1", "S2"]).cargar()
+        self.assertEqual(self.vista.ultimo("historial"), ["S1", "S2"])
+
+    def test_ver_una_sesion_del_historial_abre_su_resultado(self):
+        controlador = self.armar(obtener_estado=None, listar_opciones=[], detalle="RESULTADO")
+        controlador.ver_sesion("7")
+        self.assertIn(("detalle", self.session.usuario, 7), self.servicio.llamadas)
+        self.assertEqual(self.vista.ultimo("resultado"), "RESULTADO")
+        controlador.ver_sesion("")                                      # sin fila elegida no hace nada
+        self.assertEqual(self.vista.nombres().count("resultado"), 1)
+
+    def test_eliminar_pide_confirmacion_y_refresca_el_historial(self):
+        controlador = self.armar(vista=_VistaReplay(), obtener_estado=None, listar_historial=[])
+        self.vista.confirmar = lambda mensaje: False
+        controlador.eliminar_sesion("7")
+        self.assertNotIn("eliminar_sesion", [llamada[0] for llamada in self.servicio.llamadas])
+        self.vista.confirmar = lambda mensaje: True
+        controlador.eliminar_sesion("7")
+        self.assertIn(("eliminar_sesion", self.session.usuario, 7), self.servicio.llamadas)
+        self.assertIn("historial", self.vista.nombres())
 
     def test_cargar_con_sesion_muestra_el_estado(self):
         estado = _estado()

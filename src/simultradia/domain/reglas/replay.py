@@ -12,12 +12,13 @@ Python puro (sin BD, sin tkinter, sin red). El servicio de Replay las usa vela a
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Dict, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, TypeVar
 
 from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoOrden
 from simultradia.domain.reglas.intervalos import SEGUNDOS
 
+PUNTOS_CURVA_GUARDADOS = 300   # puntos de la curva de capital que se conservan al terminar (la curva entera tiene uno por vela)
 TOPE_VELAS = 7777        # velas como máximo en una sesión (de 15 min: ~81 días; de 1 h: ~324; diarias: ~21 años)
 VELAS_PREVIAS = 100      # velas anteriores al inicio que se descargan para que los indicadores ya vengan "calientes"
 INTERVALOS: Tuple[IntervaloVela, ...] = (IntervaloVela.M15, IntervaloVela.H1, IntervaloVela.D1)
@@ -126,3 +127,16 @@ def resumen_del_periodo(velas: Sequence[Vela], intervalo: IntervaloVela, cripto:
     return ResumenPeriodo(maximo=max(v.maximo for v in del_periodo), minimo=min(v.minimo for v in del_periodo),
                           volumen=volumen if volumen > 0 else None, cambio_pct=cambio,
                           periodo="24 h" if cripto else "del día")
+
+
+T = TypeVar("T")
+
+
+def reducir_curva(puntos: Sequence[T], maximo: int = PUNTOS_CURVA_GUARDADOS) -> List[T]:
+    """Deja como mucho `maximo` puntos repartidos parejo, siempre con el primero y el último. Con menos puntos que
+    el máximo no toca nada. Sirve para guardar la curva de una sesión larga sin conservar un punto por vela."""
+    n = len(puntos)
+    if maximo < 2 or n <= maximo:
+        return list(puntos)
+    indices = sorted({round(i * (n - 1) / (maximo - 1)) for i in range(maximo)})
+    return [puntos[i] for i in indices]

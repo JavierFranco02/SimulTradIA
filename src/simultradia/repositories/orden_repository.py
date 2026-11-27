@@ -95,3 +95,8 @@ class OrdenRepository:
             stop_loss=f.stop_loss, take_profit=f.take_profit, comision_total=f.comision_total,
             motivo_rechazo=f.motivo_rechazo, creada_en=f.creada_en, ejecutada_en=f.ejecutada_en,
             cancelada_en=f.cancelada_en)
+
+    def eliminar_de_cuenta(self, conn, id_cuenta: int) -> None:
+        """Borra TODAS las órdenes de la cuenta y, con ellas, sus ejecuciones (cascada). Replay lo usa al terminar."""
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ordenes WHERE id_cuenta = %s", (id_cuenta,))

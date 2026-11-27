@@ -2,6 +2,7 @@
 import unittest
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal as D
+from unittest import mock
 
 from simultradia.core.exceptions import DatosInvalidos, ErrorOperacionInvalida, ErrorPermisos
 from simultradia.domain.entities.activo_entity import Activo
@@ -10,6 +11,7 @@ from simultradia.domain.entities.cuenta_simulada_entity import CuentaSimulada
 from simultradia.domain.entities.usuario_entity import Usuario
 from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import EstadoOrden, IntervaloVela, LadoOrden, RolUsuario, TipoOrden
+from simultradia.domain.reglas.replay import reducir_curva
 from simultradia.services.grafico_service import GraficoService
 from simultradia.services.operar_service import SolicitudOrden
 from simultradia.services.replay_service import ReplayService
@@ -54,9 +56,21 @@ class CuentaRepoReplay(CuentaRepoFalso):
 
     def desactivar(self, conn, id_cuenta): self.cuentas[id_cuenta].activa = False
 
+    def eliminar(self, conn, id_cuenta): self.cuentas.pop(id_cuenta, None)
+
 
 class PosicionRepoReplay(PosicionRepoFalso):
     def listar_operaciones_cerradas(self, conn, id_cuenta): return [o for o in self.cerradas if o.id_cuenta == id_cuenta]
+
+    def eliminar_de_cuenta(self, conn, id_cuenta):
+        for clave in [k for k, p in self.posiciones.items() if p.id_cuenta == id_cuenta]:
+            del self.posiciones[clave]
+
+
+class OrdenRepoReplay(OrdenRepoFalso):
+    def eliminar_de_cuenta(self, conn, id_cuenta):
+        self.ordenes = [o for o in self.ordenes if o.id_cuenta != id_cuenta]
+        self.ejecuciones = [e for e in self.ejecuciones if e.id_cuenta != id_cuenta]
 
 
 class SesionRepoFalso:
@@ -73,7 +87,18 @@ class SesionRepoFalso:
 
     def actualizar_momento(self, conn, id_sesion, momento): self.sesiones[id_sesion - 1].momento_actual = momento
 
-    def marcar_finalizada(self, conn, id_sesion, ahora): self.sesiones[id_sesion - 1].estado = "finalizada"
+    def marcar_finalizada(self, conn, id_sesion, ahora, resumen):
+        sesion = self.sesiones[id_sesion - 1]
+        sesion.estado, sesion.resumen = "finalizada", resumen
+
+    def listar_finalizadas(self, conn, id_usuario, limite=100):
+        return [s for s in reversed(self.sesiones) if s.id_usuario == id_usuario and s.estado == "finalizada"][:limite]
+
+    def buscar_finalizada(self, conn, id_usuario, id_sesion):
+        return next((s for s in self.sesiones if s.id_sesion == id_sesion and s.id_usuario == id_usuario
+                     and s.estado == "finalizada"), None)
+
+    def reemplazar_puntos(self, conn, id_sesion, puntos): self.puntos[id_sesion] = list(puntos)
 
     def insertar_puntos(self, conn, id_sesion, puntos): self.puntos[id_sesion].extend(puntos)
 
@@ -88,7 +113,7 @@ class _Base(unittest.TestCase):
         self.precios.cotizaciones[1] = Cotizacion(precio=D("999999"), id_activo=1)
         self.activos = RepoActivoFalso([Activo("BTC/USDT", "Bitcoin", id_activo=1, fuente="Binance")], self.precios)
         self.cliente = ClienteMercadoFalso(velas={("BTC/USDT", D1): velas})
-        self.cuentas, self.posiciones, self.ordenes = CuentaRepoReplay(), PosicionRepoReplay(), OrdenRepoFalso()
+        self.cuentas, self.posiciones, self.ordenes = CuentaRepoReplay(), PosicionRepoReplay(), OrdenRepoReplay()
         self.sesiones = SesionRepoFalso()
         self.servicio = ReplayService(DatabaseFalsa(), self.cuentas, self.posiciones, self.ordenes, self.activos,
                                       self.precios, self.sesiones, GraficoService(DatabaseFalsa(), self.precios),
@@ -277,11 +302,42 @@ class PruebasTerminar(_Base):
         # y se puede empezar otra
         servicio.crear_sesion(ANA, 1, D1, date(2026, 10, 1), date(2026, 10, 3), "100")
 
-    def test_cancela_las_ordenes_pendientes(self):
-        servicio, _ = self.abrir([_plana(i) for i in range(5)])
-        servicio.enviar(ANA, _s(COMPRA, "1", TipoOrden.LIMITE, limite="50"))
+    def test_borra_ordenes_ejecuciones_y_posiciones_pero_conserva_las_operaciones(self):
+        velas = [_plana(0, "100"), _plana(1, "110"), _plana(2, "120"), _plana(3, "120")]
+        servicio, sesion = self.abrir(velas)
+        servicio.enviar(ANA, _s(COMPRA, "10"))
+        servicio.enviar(ANA, _s(COMPRA, "1", TipoOrden.LIMITE, limite="50"))        # una pendiente
+        servicio.avanzar(ANA, 2)
+        self.assertTrue(self.ordenes.ordenes and self.ordenes.ejecuciones)
         servicio.terminar(ANA)
-        self.assertEqual(self.ordenes.ordenes[0].estado, EstadoOrden.CANCELADA)
+        self.assertEqual((self.ordenes.ordenes, self.ordenes.ejecuciones), ([], []))   # también la pendiente
+        self.assertEqual(self.posiciones.listar(None, sesion.id_cuenta), [])
+        self.assertEqual(len(self.posiciones.cerradas), 1)                          # lo que alimenta el historial
+        self.assertIn(sesion.id_cuenta, self.cuentas.cuentas)                       # la cuenta se conserva
+
+    def test_guarda_el_resumen_en_la_sesion(self):
+        velas = [_plana(0, "100"), _plana(1, "110"), _plana(2, "120"), _plana(3, "120")]
+        servicio, sesion = self.abrir(velas, capital="10000")
+        servicio.enviar(ANA, _s(COMPRA, "10"))
+        servicio.avanzar(ANA, 2)
+        r = servicio.terminar(ANA)
+        resumen = self.sesiones.sesiones[0].resumen
+        self.assertEqual(resumen.capital_inicial, D("10000"))
+        self.assertEqual(resumen.patrimonio_final, r.patrimonio_final)
+        self.assertEqual(resumen.rentabilidad_pct, r.rentabilidad_pct)
+        self.assertEqual(resumen.buscar_mantener_pct, D("20.0000"))
+        self.assertEqual((resumen.total_operaciones, resumen.operaciones_ganadoras), (1, 1))
+
+    def test_guarda_la_curva_reducida_y_con_el_ultimo_punto(self):
+        servicio, sesion = self.abrir([_plana(i) for i in range(30)], fin=date(2026, 10, 31))
+        servicio.avanzar(ANA, 25)
+        with mock.patch("simultradia.services.replay_service.reducir_curva",
+                        side_effect=lambda puntos: reducir_curva(puntos, 5)):
+            r = servicio.terminar(ANA)
+        guardados = self.sesiones.puntos[sesion.id_sesion]
+        self.assertEqual(len(guardados), 5)
+        self.assertEqual(guardados[-1].momento, INICIO + timedelta(days=25))     # incluye el momento final
+        self.assertEqual(len(r.puntos), 5)
 
     def test_la_caida_maxima_sale_de_la_curva(self):
         velas = [_plana(0, "100"), _plana(1, "80"), _plana(2, "100"), _plana(3, "100")]
@@ -294,6 +350,55 @@ class PruebasTerminar(_Base):
     def test_sin_sesion_no_hay_nada_que_terminar(self):
         with self.assertRaises(ErrorOperacionInvalida):
             self.preparar([]).terminar(ANA)
+
+
+class PruebasHistorial(_Base):
+    def _terminada(self, ganar=True):
+        velas = [_plana(0, "100"), _plana(1, "110"), _plana(2, "120"), _plana(3, "120")]
+        servicio, sesion = self.abrir(velas)
+        servicio.enviar(ANA, _s(COMPRA, "10"))
+        servicio.avanzar(ANA, 2)
+        return servicio, sesion, servicio.terminar(ANA)
+
+    def test_lista_las_terminadas_la_mas_reciente_primero_y_no_la_en_curso(self):
+        servicio, primera, _ = self._terminada()
+        segunda = servicio.crear_sesion(ANA, 1, D1, date(2026, 10, 1), date(2026, 10, 3), "100")
+        self.assertEqual([s.id_sesion for s in servicio.listar_historial(ANA)], [primera.id_sesion])
+        servicio.terminar(ANA)
+        self.assertEqual([s.id_sesion for s in servicio.listar_historial(ANA)], [segunda.id_sesion, primera.id_sesion])
+
+    def test_cada_usuario_ve_solo_las_suyas(self):
+        servicio, sesion, _ = self._terminada()
+        otra = Usuario("Beto", "b@x.com", "h", id_usuario=3)
+        self.assertEqual(servicio.listar_historial(otra), [])
+        with self.assertRaises(ErrorOperacionInvalida):
+            servicio.detalle(otra, sesion.id_sesion)
+        with self.assertRaises(ErrorOperacionInvalida):
+            servicio.eliminar_sesion(otra, sesion.id_sesion)
+
+    def test_el_detalle_repite_el_resultado_visto_al_terminar(self):
+        servicio, sesion, r = self._terminada()
+        d = servicio.detalle(ANA, sesion.id_sesion)
+        self.assertEqual((d.capital_inicial, d.patrimonio_final, d.ganancia, d.rentabilidad_pct),
+                         (r.capital_inicial, r.patrimonio_final, r.ganancia, r.rentabilidad_pct))
+        self.assertEqual((d.buscar_y_mantener_pct, d.caida_maxima_pct, d.operaciones.total),
+                         (r.buscar_y_mantener_pct, r.caida_maxima_pct, r.operaciones.total))
+        self.assertEqual(len(d.puntos), len(d.caidas))
+
+    def test_no_se_pide_el_detalle_de_una_sesion_en_curso(self):
+        servicio, sesion = self.abrir([_plana(i) for i in range(5)])
+        with self.assertRaises(ErrorOperacionInvalida):
+            servicio.detalle(ANA, sesion.id_sesion)
+
+    def test_eliminar_borra_la_cuenta_de_la_sesion(self):
+        servicio, sesion, _ = self._terminada()
+        servicio.eliminar_sesion(ANA, sesion.id_sesion)
+        self.assertNotIn(sesion.id_cuenta, self.cuentas.cuentas)
+
+    def test_el_historial_es_cosa_de_usuarios_no_de_administradores(self):
+        servicio, _, _ = self._terminada()
+        with self.assertRaises(ErrorPermisos):
+            servicio.listar_historial(ADMIN)
 
 
 class PruebasOpciones(_Base):

@@ -13,12 +13,14 @@ Cómo funciona
     posición y las órdenes límite pendientes (ver `domain/reglas/replay.py`), y se guarda un punto de la curva
     de capital. El worker NO evalúa las cuentas de Replay: su precio sería el de hoy.
   - Terminar la sesión cierra lo que quede abierto al precio actual, calcula el resultado y la deja finalizada.
+    Para el HISTORIAL se conserva: la fila de la sesión (con su resumen), la cuenta (ya desactivada), las
+    operaciones cerradas y la curva de capital reducida. Se borran las órdenes, las ejecuciones y las posiciones.
 
 Hay un tope de velas por sesión (`TOPE_VELAS`). No hay retroceso: lo revelado no se esconde.
 """
 import logging
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Callable, Dict, List, Optional
@@ -29,7 +31,7 @@ from simultradia.domain.entities.activo_entity import Activo
 from simultradia.domain.entities.cotizacion_entity import ActivoCotizado, Cotizacion
 from simultradia.domain.entities.cuenta_simulada_entity import CuentaSimulada
 from simultradia.domain.entities.orden_entity import Orden
-from simultradia.domain.entities.sesion_replay_entity import SesionReplay
+from simultradia.domain.entities.sesion_replay_entity import ResumenSesion, SesionReplay
 from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
 from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoActivo, TipoOrden
@@ -37,7 +39,7 @@ from simultradia.domain.reglas.operaciones import redondear_dinero
 from simultradia.domain.reglas.portafolio import EstadisticasOperaciones, estadisticas_operaciones, rentabilidad_pct
 from simultradia.domain.reglas.replay import (
     INTERVALOS, TOPE_VELAS, VELAS_PREVIAS, ResumenPeriodo, inicio_del_dia, limite_en_vela, primer_dia_disponible,
-    proteccion_en_vela, resumen_del_periodo, validar_rango)
+    proteccion_en_vela, reducir_curva, resumen_del_periodo, validar_rango)
 from simultradia.domain.reglas.intervalos import SEGUNDOS
 from simultradia.services.grafico_service import DatosGrafico
 from simultradia.services.operar_service import (
@@ -348,8 +350,8 @@ class ReplayService:
 
     # --------------------------------------------------------------- terminar
     def terminar(self, actor) -> ResultadoReplay:
-        """Cierra lo que quede abierto al precio actual, cancela lo pendiente, calcula el resultado y deja la
-        sesión finalizada."""
+        """Cierra lo que quede abierto al precio actual, calcula el resultado, guarda su resumen en la sesión y
+        la deja finalizada. Conserva solo lo que sirve para el historial (ver el encabezado del módulo)."""
         sesion = self._preparar(actor)
         with self._cerrojo:
             with self._db.obtener_conexion() as conn:
@@ -362,23 +364,61 @@ class ReplayService:
                 if sesion is None:
                     raise ErrorOperacionInvalida("No tienes una sesión de replay en curso.")
                 cuenta = self._cuentas.buscar_por_id(conn, sesion.id_cuenta, bloquear=True)
-                for orden in self._ordenes.listar_pendientes(conn, cuenta.id_cuenta):
-                    self._ordenes.cancelar(conn, orden.id_orden, ahora)
-                puntos = self._sesiones.listar_puntos(conn, sesion.id_sesion, cuenta.id_cuenta)
-                operaciones = self._posiciones.listar_operaciones_cerradas(conn, cuenta.id_cuenta)
-                primera = self._precios.buscar_velas_despues(
-                    conn, sesion.id_activo, sesion.intervalo, sesion.fecha_inicio - _UN_MICROSEGUNDO,
-                    sesion.fecha_fin, 1)
-                actual = self._precios.buscar_velas_hasta(
-                    conn, sesion.id_activo, sesion.intervalo, sesion.momento_actual, 1)
-                self._sesiones.marcar_finalizada(conn, sesion.id_sesion, ahora)
+                resultado = self._armar_resultado(conn, sesion, cuenta)
+                self._sesiones.reemplazar_puntos(conn, sesion.id_sesion, resultado.puntos)
+                self._sesiones.marcar_finalizada(conn, sesion.id_sesion, ahora, self._resumen_de(resultado))
+                self._ordenes.eliminar_de_cuenta(conn, cuenta.id_cuenta)       # sus ejecuciones se van con ellas
+                self._posiciones.eliminar_de_cuenta(conn, cuenta.id_cuenta)
                 self._cuentas.desactivar(conn, cuenta.id_cuenta)
+        return resultado
+
+    # --------------------------------------------------------------- historial
+    def listar_historial(self, actor, limite: int = 100) -> List[SesionReplay]:
+        """Las sesiones terminadas del usuario, la más reciente primero (con su resumen)."""
+        exigir_operador(actor)
+        with self._db.obtener_conexion() as conn:
+            return self._sesiones.listar_finalizadas(conn, actor.id_usuario, limite)
+
+    def detalle(self, actor, id_sesion: int) -> ResultadoReplay:
+        """El resultado de una sesión terminada, igual que se vio al terminarla (cifras, curva y caída)."""
+        exigir_operador(actor)
+        with self._db.obtener_conexion() as conn:
+            sesion = self._sesiones.buscar_finalizada(conn, actor.id_usuario, id_sesion)
+            if sesion is None:
+                raise ErrorOperacionInvalida("Esa sesión ya no existe.")
+            cuenta = self._cuentas.buscar_por_id(conn, sesion.id_cuenta)
+            resultado = self._armar_resultado(conn, sesion, cuenta)
+        if sesion.resumen is not None:      # la caída máxima guardada salió de la curva completa: es la exacta
+            resultado = replace(resultado, caida_maxima_pct=float(sesion.resumen.caida_maxima_pct))
+        return resultado
+
+    def eliminar_sesion(self, actor, id_sesion: int) -> None:
+        """Borra una sesión terminada del historial, con su cuenta, sus operaciones y su curva."""
+        exigir_operador(actor)
+        with self._cerrojo:
+            with self._db.obtener_conexion() as conn:
+                sesion = self._sesiones.buscar_finalizada(conn, actor.id_usuario, id_sesion)
+                if sesion is None:
+                    raise ErrorOperacionInvalida("Esa sesión ya no existe.")
+                self._cuentas.eliminar(conn, sesion.id_cuenta)         # la sesión y su curva caen en cascada
+
+    # --------------------------------------------------------------- resultado
+    def _armar_resultado(self, conn, sesion: SesionReplay, cuenta: CuentaSimulada) -> ResultadoReplay:
+        """El resultado de una sesión SIN posiciones abiertas (terminada, o a punto de terminarse): sale del saldo
+        de su cuenta, su curva guardada y sus operaciones cerradas. Devuelve la curva ya reducida."""
+        puntos = self._sesiones.listar_puntos(conn, sesion.id_sesion, cuenta.id_cuenta)
+        operaciones = self._posiciones.listar_operaciones_cerradas(conn, cuenta.id_cuenta)
+        primera = self._precios.buscar_velas_despues(
+            conn, sesion.id_activo, sesion.intervalo, sesion.fecha_inicio - _UN_MICROSEGUNDO, sesion.fecha_fin, 1)
+        actual = self._precios.buscar_velas_hasta(conn, sesion.id_activo, sesion.intervalo, sesion.momento_actual, 1)
         patrimonio = cuenta.saldo_disponible        # ya sin posiciones: todo es saldo
+        final = SnapshotPortafolio(cuenta.id_cuenta, sesion.momento_actual, patrimonio, Decimal(0), patrimonio)
         if puntos and puntos[-1].momento == sesion.momento_actual:       # el último punto no vio lo operado después
-            puntos[-1] = SnapshotPortafolio(cuenta.id_cuenta, sesion.momento_actual, patrimonio, Decimal(0), patrimonio)
+            puntos[-1] = final
         else:
-            puntos.append(SnapshotPortafolio(cuenta.id_cuenta, sesion.momento_actual, patrimonio, Decimal(0),
-                                             patrimonio))
+            puntos.append(final)
+        caida = caida_maxima([float(p.patrimonio_total) for p in puntos])       # con la curva completa
+        puntos = reducir_curva(puntos)
         valores = [float(p.patrimonio_total) for p in puntos]
         mantener = None
         if primera and actual and primera[0].apertura > 0:
@@ -388,8 +428,16 @@ class ReplayService:
             sesion=sesion, moneda=cuenta.moneda, capital_inicial=cuenta.capital_inicial,
             patrimonio_final=patrimonio, ganancia=patrimonio - cuenta.capital_inicial,
             rentabilidad_pct=rentabilidad_pct(patrimonio, cuenta.capital_inicial), buscar_y_mantener_pct=mantener,
-            caida_maxima_pct=caida_maxima(valores), operaciones=estadisticas_operaciones(operaciones),
+            caida_maxima_pct=caida, operaciones=estadisticas_operaciones(operaciones),
             puntos=puntos, caidas=caidas(valores))
+
+    @staticmethod
+    def _resumen_de(r: ResultadoReplay) -> ResumenSesion:
+        return ResumenSesion(
+            capital_inicial=r.capital_inicial, patrimonio_final=r.patrimonio_final,
+            rentabilidad_pct=r.rentabilidad_pct, buscar_mantener_pct=r.buscar_y_mantener_pct,
+            caida_maxima_pct=Decimal(str(round(r.caida_maxima_pct, 4))), total_operaciones=r.operaciones.total,
+            operaciones_ganadoras=r.operaciones.ganadoras)
 
     # --------------------------------------------------------------- interno
     def _preparar(self, actor) -> SesionReplay:
