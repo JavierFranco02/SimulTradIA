@@ -153,6 +153,7 @@ class PruebasEstadoYAvance(_Base):
         self.assertEqual(estado.precio, D("100"))
         self.assertEqual(estado.operar.resumen.item.cotizacion.precio, D("100"))      # no el 999999 de "hoy"
         self.assertEqual((estado.revelada, estado.total), (1, 10))
+        self.assertEqual((estado.periodo.maximo, estado.periodo.minimo, estado.periodo.periodo), (D("100"), D("100"), "24 h"))
         servicio.avanzar(ANA, 3)
         estado = servicio.obtener_estado(ANA)
         self.assertEqual([v.cierre for v in estado.datos.velas], [D("100"), D("101"), D("102"), D("103")])

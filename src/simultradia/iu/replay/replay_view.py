@@ -1,8 +1,9 @@
 """Replay: repasar un tramo del pasado vela a vela y operar en él.
 
-Arriba, el activo, la fecha del replay y la cuenta; debajo, los controles de reproducción (reproducir/pausar,
-avanzar 1 o 10 velas, velocidad); en el centro, el gráfico (solo con las velas ya reveladas) y, debajo, las tablas de
-posición, órdenes pendientes e historial; a la derecha, el ticket de orden. Es el mismo ticket de Operar, sin la
+Misma estructura que Operar: arriba, el título con el saldo y el patrimonio; debajo, a la izquierda, el activo (ticker,
+precio y cifras del día), los controles de reproducción (reproducir/pausar, avanzar 1 o 10 velas, velocidad, fecha del
+replay y progreso), el gráfico (solo con las velas ya reveladas) y las tablas de posición, órdenes pendientes e
+historial; a la derecha, el ticket de orden, que ocupa todo el alto. Es el mismo ticket de Operar, sin la
 calculadora de riesgo (necesita velas diarias de HOY y aquí se vería el futuro).
 
 Vista pasiva: ReplayController le dice qué mostrar y recibe lo que el usuario pulsa. Sin sesión en curso muestra
@@ -16,13 +17,13 @@ from typing import Callable, Dict, List, Optional, Tuple
 import ttkbootstrap as ttk
 
 from simultradia.domain.entities.orden_entity import Ejecucion, Orden
-from simultradia.domain.enums import EstadoOrden, LadoOrden, TipoOrden
+from simultradia.domain.enums import EstadoOrden, IntervaloVela, LadoOrden, TipoOrden
 from simultradia.domain.reglas import indicadores as cfg
 from simultradia.domain.reglas.operaciones import Estimacion
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import ActionButton, Card, CandleChart, DataTable, ScrollFrame, SelectField
 from simultradia.iu.components.candle_render import OpcionesGrafico
-from simultradia.iu.formato import dinero, fecha_hora, porcentaje, precio, unidades
+from simultradia.iu.formato import TIPO_SINGULAR, compacto, dinero, fecha_hora, porcentaje, precio, unidades
 from simultradia.iu.operar.proteccion_dialog import EditarProteccionDialog
 from simultradia.iu.replay.nueva_sesion_dialog import NuevaSesionDialog
 from simultradia.iu.replay.resultado_dialog import ResultadoDialog
@@ -49,6 +50,7 @@ _COLUMNAS_HISTORIAL = (
     ("cantidad", "Cantidad", 100, "e"), ("precio", "P. ejecución", 100, "e"), ("comision", "Comisión", 90, "e"),
     ("estado", "Estado", 90, "center"), ("nota", "Nota", 240, "w"),
 )
+_INTERVALO_TEXTO = {IntervaloVela.M15: "15 min", IntervaloVela.H1: "1 h", IntervaloVela.D1: "1 día"}
 _ANCHO_TICKET = 340
 _PROPORCION_GRAFICO = 0.66
 _TIPOS_DE_ORDEN = ((TipoOrden.MERCADO.value, "Mercado"), (TipoOrden.LIMITE.value, "Límite"))
@@ -95,14 +97,17 @@ class ReplayView(PanelView):
         # --- con sesión
         self._sesion = ttk.Frame(self)
         self._crear_cabecera(self._sesion)
-        self._crear_controles(self._sesion)
         panel = ttk.Panedwindow(self._sesion, orient="horizontal")
         panel.pack(fill="both", expand=True, pady=(Spacing.SM, 0))
-        ticket = self._crear_ticket(panel)
-        self._centro = ttk.Panedwindow(panel, orient="vertical")
+        ticket = self._crear_ticket(panel)        # primero: las tablas y los botones lo consultan al crearse
+        principal = ttk.Frame(panel, padding=(0, 0, Spacing.LG, 0))     # aire entre el precio/la barra y el ticket
+        self._crear_encabezado_activo(principal)
+        self._crear_controles(principal)
+        self._centro = ttk.Panedwindow(principal, orient="vertical")
+        self._centro.pack(fill="both", expand=True, pady=(Spacing.SM, 0))
         self._centro.add(self._crear_grafico(self._centro), weight=3)
         self._centro.add(self._crear_tablas(self._centro), weight=2)
-        panel.add(self._centro, weight=1)
+        panel.add(principal, weight=1)
         panel.add(ticket, weight=0)
         for variable in (self._cantidad, self._limite, self._stop_loss, self._take_profit):
             variable.trace_add("write", lambda *_args: self._llamar("al_cambiar_orden"))
@@ -127,12 +132,7 @@ class ReplayView(PanelView):
     def _crear_cabecera(self, padre) -> None:
         franja = ttk.Frame(padre)
         franja.pack(fill="x")
-        izquierda = ttk.Frame(franja)
-        izquierda.pack(side="left")
-        self._titulo = ttk.Label(izquierda, text="Replay", font=Fonts.HEADING)
-        self._titulo.pack(anchor="w")
-        self._fecha = ttk.Label(izquierda, text="", font=Fonts.SUBTITLE)
-        self._fecha.pack(anchor="w")
+        ttk.Label(franja, text="Replay", font=Fonts.HEADING).pack(side="left")
         ActionButton(franja, "Terminar sesión", lambda: self._llamar("al_terminar"),
                      estilo=ButtonStyle.DANGER_OUTLINE).pack(side="right", padx=(Spacing.LG, 0))
         self._patrimonio = ttk.Label(franja, text="—", font=Fonts.VALUE)
@@ -141,6 +141,29 @@ class ReplayView(PanelView):
         self._saldo = ttk.Label(franja, text="—", font=Fonts.VALUE)
         self._saldo.pack(side="right")
         self._rotulo(franja, "Saldo disponible").pack(side="right", padx=(Spacing.LG, Spacing.SM))
+
+    def _crear_encabezado_activo(self, padre) -> None:
+        """Como en Operar: el activo a la izquierda; su precio y variación a la derecha; debajo, las cifras del día."""
+        cabecera = ttk.Frame(padre)
+        cabecera.pack(fill="x")
+        nombres = ttk.Frame(cabecera)
+        nombres.pack(side="left")
+        self._cabecera_ticker = ttk.Label(nombres, text="", font=Fonts.HEADING)
+        self._cabecera_ticker.pack(anchor="w")
+        self._detalle = ttk.Label(nombres, text="", font=Fonts.SUBTITLE)
+        self._detalle.pack(anchor="w")
+        cifras = ttk.Frame(cabecera)
+        cifras.pack(side="right")
+        self._precio_actual = ttk.Label(cifras, text="—", font=Fonts.HEADING)
+        self._precio_actual.pack(anchor="e")
+        fila = ttk.Frame(cifras)
+        fila.pack(anchor="e")
+        self._variacion = ttk.Label(fila, text="", font=Fonts.SUBTITLE)
+        self._variacion.pack(side="left")
+        self._periodo = ttk.Label(fila, text="", font=Fonts.SMALL)
+        self._periodo.pack(side="left", padx=(Spacing.XS, 0), pady=(2, 0))
+        self._datos_dia = ttk.Label(padre, text="", font=Fonts.SMALL)
+        self._datos_dia.pack(anchor="w", pady=(0, Spacing.SM))
 
     def _crear_controles(self, padre) -> None:
         barra = ttk.Frame(padre)
@@ -161,19 +184,26 @@ class ReplayView(PanelView):
         self._pausar_en_eventos = tk.BooleanVar(master=self, value=True)
         ttk.Checkbutton(barra, text="Pausar al ejecutarse una orden", variable=self._pausar_en_eventos
                         ).pack(side="left", padx=(Spacing.MD, 0))
-        self._progreso = ttk.Label(barra, text="", font=Fonts.BODY)
-        self._progreso.pack(side="right")
-        self._barra = ttk.Progressbar(barra, length=140, maximum=100, bootstyle=Colors.SUCCESS)
-        self._barra.pack(side="right", padx=(0, Spacing.SM))
+        self._fecha = ttk.Label(barra, text="", font=Fonts.SUBTITLE)
+        self._fecha.pack(side="right")
+
+        avance = ttk.Frame(padre)
+        avance.pack(fill="x", pady=(Spacing.SM, 0))
+        self._porcentaje = ttk.Label(avance, text="0 %", font=Fonts.VALUE, width=6, anchor="e")
+        self._porcentaje.pack(side="right")
+        self._progreso = ttk.Label(avance, text="", font=Fonts.SMALL)
+        self._progreso.pack(side="right", padx=(Spacing.SM, Spacing.MD))
+        self._barra = ttk.Progressbar(avance, maximum=100, bootstyle=Colors.PRIMARY)
+        self._barra.pack(side="left", fill="x", expand=True)
         self._evento = ttk.Label(padre, text="", font=Fonts.SMALL, bootstyle=Colors.WARNING)
         self._evento.pack(anchor="w", pady=(Spacing.XS, 0))
 
     def _crear_grafico(self, padre) -> ttk.Frame:
-        marco = ttk.Frame(padre, padding=Spacing.SM)
+        marco = ttk.Frame(padre)
         barra = ttk.Frame(marco)
         barra.pack(fill="x")
-        self._precio_actual = ttk.Label(barra, text="—", font=Fonts.HEADING)
-        self._precio_actual.pack(side="left")
+        self._intervalo_etiqueta = ttk.Label(barra, text="", font=Fonts.SUBTITLE)
+        self._intervalo_etiqueta.pack(side="left")
         self._indicadores = {}
         menu_boton = ttk.Menubutton(barra, text="Indicadores ▾", bootstyle=ButtonStyle.LIGHT_OUTLINE)
         menu = tk.Menu(menu_boton, tearoff=False)
@@ -194,16 +224,19 @@ class ReplayView(PanelView):
     def _crear_ticket(self, padre) -> ScrollFrame:
         desplazable = ScrollFrame(padre, ancho=_ANCHO_TICKET)
         t = desplazable.cuerpo
-        linea = ttk.Frame(t)
-        linea.pack(fill="x")
-        self._tenencia = ttk.Label(linea, text="—", font=Fonts.BODY)
-        self._tenencia.pack(side="left")
-        self._pnl = ttk.Label(linea, text="", font=Fonts.BODY)
-        self._pnl.pack(side="right")
+        tarjeta_tenencia = Card(t)
+        tarjeta_tenencia.pack(fill="x")
+        c = tarjeta_tenencia.cuerpo
+        c.columnconfigure(0, weight=1)
+        self._rotulo(c, "En cartera").grid(row=0, column=0, sticky="w")
+        self._tenencia = ttk.Label(c, text="—", font=Fonts.HEADING)
+        self._tenencia.grid(row=1, column=0, sticky="w", pady=(Spacing.XS, 0))
+        self._pnl = ttk.Label(c, text="", font=Fonts.SMALL)      # debajo y más chico: así la cantidad respira
+        self._pnl.grid(row=2, column=0, sticky="w")
 
         self._lado = tk.StringVar(master=self, value=LadoOrden.COMPRA.value)
         lados = ttk.Frame(t)
-        lados.pack(fill="x", pady=(Spacing.MD, 0))
+        lados.pack(fill="x", pady=(Spacing.LG, 0))
         for columna, (lado, texto, estilo) in enumerate(((LadoOrden.COMPRA, "Comprar", ButtonStyle.TOGGLE_COMPRA),
                                                          (LadoOrden.VENTA, "Vender", ButtonStyle.TOGGLE_VENTA))):
             lados.columnconfigure(columna, weight=1, uniform="lado")
@@ -390,18 +423,43 @@ class ReplayView(PanelView):
             self._sesion.pack(fill="both", expand=True)
         s = e.sesion
         self._ticker, self._intervalo, self._moneda = s.ticker, s.intervalo, s.moneda
-        self._titulo.configure(text="Replay · %s · velas de %s" % (s.ticker, s.intervalo.value))
+        self._mostrar_activo(e)
         self._fecha.configure(text="Fecha del replay: %s" % fecha_hora(s.momento_actual))
-        self._precio_actual.configure(text="%s %s" % (precio(e.precio), s.moneda))
+        self._intervalo_etiqueta.configure(text="Velas de %s" % _INTERVALO_TEXTO.get(s.intervalo, s.intervalo.value))
         self._grafico.establecer_datos(e.datos, s.intervalo)
+        avance = (e.revelada / e.total * 100) if e.total else 0
         self._progreso.configure(text="Vela %s de %s" % (unidades(Decimal(e.revelada)), unidades(Decimal(e.total))))
-        self._barra.configure(value=(e.revelada / e.total * 100) if e.total else 0)
+        self._barra.configure(value=avance)
+        self._porcentaje.configure(text="%d %%" % round(avance))
         self._mostrar_resumen(e.operar.resumen)
         self.mostrar_patrimonio(e.operar.patrimonio)
         self._mostrar_posiciones(e.operar.posiciones)
         self._mostrar_pendientes(e.operar.pendientes)
         self._mostrar_historial(e.operar.historial)
         self.establecer_avanzando(e.al_final)
+
+    def _mostrar_activo(self, e: EstadoReplay) -> None:
+        """Ticker, nombre, precio, variación y cifras del día, con los datos de ESE momento del replay."""
+        s, p = e.sesion, e.periodo
+        activo = e.operar.resumen.item.activo if e.operar.resumen is not None else None
+        self._cabecera_ticker.configure(text=s.ticker)
+        self._detalle.configure(text=s.nombre_activo if activo is None else "%s · %s · %s" % (
+            s.nombre_activo, TIPO_SINGULAR[activo.tipo], activo.fuente))
+        self._precio_actual.configure(text="%s %s" % (precio(e.precio), s.moneda))
+        if p is None:
+            self._variacion.configure(text="", style="TLabel")
+            self._periodo.configure(text="")
+            self._datos_dia.configure(text="")
+            return
+        v = p.cambio_pct
+        color = Colors.SUCCESS if v and v > 0 else Colors.DANGER if v and v < 0 else None
+        self._variacion.configure(text=porcentaje(v, con_signo=True) if v is not None else "—",
+                                  **({"bootstyle": color} if color else {"style": "TLabel"}))
+        self._periodo.configure(text="(%s)" % p.periodo)
+        partes = ["Máx. %s %s" % (p.periodo, precio(p.maximo)), "Mín. %s %s" % (p.periodo, precio(p.minimo))]
+        if p.volumen:        # las divisas y los índices no informan volumen
+            partes.append("Vol. %s USD" % compacto(p.volumen))
+        self._datos_dia.configure(text="   ·   ".join(partes))
 
     def mostrar_patrimonio(self, valor: Optional[Decimal]) -> None:
         self._patrimonio.configure(text="—" if valor is None else dinero(valor, self._moneda))
@@ -509,17 +567,18 @@ class ReplayView(PanelView):
         a, p = r.item.activo, r.posicion
         self._saldo.configure(text=dinero(r.saldo_disponible, r.moneda))
         if p is None:
-            self._tenencia.configure(text="Aún no tienes %s" % a.ticker)
-            self._pnl.configure(text="")
+            self._tenencia.configure(text="Sin posición")
+            self._pnl.configure(text="No tienes %s" % a.ticker, bootstyle="default")
         else:
-            self._tenencia.configure(text="Tienes %s %s" % (unidades(p.cantidad), a.ticker))
+            self._tenencia.configure(text="%s %s" % (unidades(p.cantidad), a.ticker))
             if r.ganancia is None:
-                self._pnl.configure(text="")
+                self._pnl.configure(text="Resultado —", bootstyle="default")
             else:
+                color = Colors.DANGER if r.ganancia < 0 else Colors.SUCCESS if r.ganancia > 0 else "default"
                 self._pnl.configure(
-                    text="P&L %s (%s)" % (dinero(r.ganancia, r.moneda, con_signo=True),
-                                          porcentaje(r.ganancia_pct, con_signo=True)),
-                    bootstyle=Colors.DANGER if r.ganancia < 0 else Colors.SUCCESS)
+                    text="Resultado %s (%s)" % (dinero(r.ganancia, r.moneda, con_signo=True),
+                                                porcentaje(r.ganancia_pct, con_signo=True)),
+                    bootstyle=color)
         texto = "Comisión (%s)" % porcentaje(r.comision_pct)
         if r.deslizamiento_pct > 0:
             texto += " + desliz. %s" % porcentaje(r.deslizamiento_pct)

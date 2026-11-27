@@ -36,8 +36,8 @@ from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoActivo, TipoO
 from simultradia.domain.reglas.operaciones import redondear_dinero
 from simultradia.domain.reglas.portafolio import EstadisticasOperaciones, estadisticas_operaciones, rentabilidad_pct
 from simultradia.domain.reglas.replay import (
-    INTERVALOS, TOPE_VELAS, VELAS_PREVIAS, inicio_del_dia, limite_en_vela, primer_dia_disponible,
-    proteccion_en_vela, validar_rango)
+    INTERVALOS, TOPE_VELAS, VELAS_PREVIAS, ResumenPeriodo, inicio_del_dia, limite_en_vela, primer_dia_disponible,
+    proteccion_en_vela, resumen_del_periodo, validar_rango)
 from simultradia.domain.reglas.intervalos import SEGUNDOS
 from simultradia.services.grafico_service import DatosGrafico
 from simultradia.services.operar_service import (
@@ -68,6 +68,7 @@ class EstadoReplay:
     revelada: int                       # cuántas velas del rango ya se vieron
     total: int                          # cuántas tiene el rango
     operar: EstadoOperar                # resumen, posiciones, pendientes e historial de la cuenta de la sesión
+    periodo: Optional[ResumenPeriodo] = None    # máximo, mínimo, volumen y cambio del día en ese momento del replay
 
     @property
     def al_final(self) -> bool:
@@ -201,7 +202,9 @@ class ReplayService:
                 raise ErrorOperacionInvalida("La sesión no tiene velas guardadas. Termínala y empieza otra.")
             self._fijar(sesion, velas[-1])
             operar = self._operar.obtener_estado(actor, sesion.id_activo)
-            return EstadoReplay(sesion, self._grafico.con_velas(velas), velas[-1].cierre, revelada, total, operar)
+            cripto = operar.resumen is not None and operar.resumen.item.activo.tipo == TipoActivo.CRIPTO
+            return EstadoReplay(sesion, self._grafico.con_velas(velas), velas[-1].cierre, revelada, total, operar,
+                                resumen_del_periodo(velas, sesion.intervalo, cripto))
 
     # ------------------------------------------------------- crear una sesión
     def crear_sesion(self, actor, id_activo: Optional[int], intervalo: Optional[IntervaloVela],

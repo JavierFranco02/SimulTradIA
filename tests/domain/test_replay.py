@@ -6,7 +6,8 @@ from decimal import Decimal as D
 from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoOrden
 from simultradia.domain.reglas.replay import (
-    TOPE_VELAS, limite_en_vela, primer_dia_disponible, proteccion_en_vela, validar_rango, velas_estimadas)
+    TOPE_VELAS, limite_en_vela, primer_dia_disponible, proteccion_en_vela, resumen_del_periodo, validar_rango,
+    velas_estimadas)
 
 AHORA = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
 M15, H1, D1 = IntervaloVela.M15, IntervaloVela.H1, IntervaloVela.D1
@@ -94,6 +95,33 @@ class PruebasRango(unittest.TestCase):
         self.assertIsNone(primer_dia_disponible("Binance", M15, AHORA))
         self.assertLess(primer_dia_disponible("Yahoo Finance", M15, AHORA), AHORA.date())
         self.assertGreater(primer_dia_disponible("Yahoo Finance", M15, AHORA), AHORA.date() - timedelta(days=60))
+
+
+class PruebasResumenPeriodo(unittest.TestCase):
+    def _horas(self, desde_hora, cierres, dia=1):
+        base = datetime(2026, 10, dia, tzinfo=timezone.utc)
+        return [Vela(base + timedelta(hours=desde_hora + i), D(c), D(c) + 1, D(c) - 1, D(c), D(10))
+                for i, c in enumerate(cierres)]
+
+    def test_cripto_mira_las_ultimas_24_horas(self):
+        velas = self._horas(0, range(100, 130))                    # 30 velas de 1 h: 100..129
+        r = resumen_del_periodo(velas, H1, cripto=True)
+        self.assertEqual(r.periodo, "24 h")
+        self.assertEqual((r.maximo, r.minimo), (D("130"), D("105")))      # velas 6..29
+        self.assertEqual(r.cambio_pct, (D("129") - D("105")) / D("105") * 100)   # contra el cierre de la vela 5
+
+    def test_resto_mira_el_dia_de_la_ultima_vela(self):
+        velas = self._horas(20, [10, 11, 12, 13, 14, 15])          # 20h..23h del día 1 y 0h..1h del día 2
+        r = resumen_del_periodo(velas, H1, cripto=False)
+        self.assertEqual(r.periodo, "del día")
+        self.assertEqual((r.maximo, r.minimo), (D("16"), D("13")))
+        self.assertEqual(r.cambio_pct, (D("15") - D("13")) / D("13") * 100)
+
+    def test_sin_velas_anteriores_usa_la_apertura_y_el_volumen_es_dinero(self):
+        r = resumen_del_periodo(self._horas(0, [100, 110]), H1, cripto=False)
+        self.assertEqual(r.cambio_pct, D("10"))
+        self.assertEqual(r.volumen, D("2100"))
+        self.assertIsNone(resumen_del_periodo([], H1, cripto=False))
 
 
 if __name__ == "__main__":

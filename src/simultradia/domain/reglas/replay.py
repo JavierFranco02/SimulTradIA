@@ -9,9 +9,10 @@ Python puro (sin BD, sin tkinter, sin red). El servicio de Replay las usa vela a
     cuál fue primero: se toma el stop-loss (el caso malo), para no regalar ganancias que quizá no existieron.
   - Lo que se manda DURANTE una vela empieza a evaluarse en la siguiente.
 """
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import IntervaloVela, LadoOrden, TipoOrden
@@ -94,3 +95,34 @@ def proteccion_en_vela(stop_loss: Optional[Decimal], take_profit: Optional[Decim
     if take_profit is not None and vela.maximo >= take_profit:
         return TipoOrden.TAKE_PROFIT, max(take_profit, vela.apertura)
     return None
+
+
+@dataclass(frozen=True)
+class ResumenPeriodo:
+    """Lo que se vería en la cabecera del activo en ese momento del replay (como en Operar, pero con velas pasadas)."""
+    maximo: Decimal
+    minimo: Decimal
+    volumen: Optional[Decimal]      # en dinero (volumen x cierre de cada vela); None si el activo no informa volumen
+    cambio_pct: Optional[Decimal]   # número legible (1,5 = 1,5 %) desde el cierre anterior al período
+    periodo: str                    # "24 h" en cripto, "del día" en el resto
+
+
+def resumen_del_periodo(velas: Sequence[Vela], intervalo: IntervaloVela, cripto: bool) -> Optional[ResumenPeriodo]:
+    """Máximo, mínimo, volumen y cambio del período de la ÚLTIMA vela revelada: las últimas 24 h en cripto (no cierra
+    nunca) y el día UTC de esa vela en lo demás. Solo mira las velas recibidas, que ya son pasado."""
+    if not velas:
+        return None
+    ultima = velas[-1]
+    if cripto:
+        corte = ultima.momento + timedelta(seconds=SEGUNDOS[intervalo]) - timedelta(hours=24)
+        del_periodo = [v for v in velas if v.momento >= corte]
+    else:
+        dia = ultima.momento.astimezone(timezone.utc).date()
+        del_periodo = [v for v in velas if v.momento.astimezone(timezone.utc).date() == dia]
+    anteriores = velas[:len(velas) - len(del_periodo)]
+    referencia = anteriores[-1].cierre if anteriores else del_periodo[0].apertura
+    cambio = ((ultima.cierre - referencia) / referencia * 100) if referencia > 0 else None
+    volumen = sum((v.volumen * v.cierre for v in del_periodo), Decimal(0))
+    return ResumenPeriodo(maximo=max(v.maximo for v in del_periodo), minimo=min(v.minimo for v in del_periodo),
+                          volumen=volumen if volumen > 0 else None, cambio_pct=cambio,
+                          periodo="24 h" if cripto else "del día")
