@@ -1,58 +1,34 @@
-"""Constructor de reglas: una fila por condición («RSI 14 · es menor que · 30») y el grupo con «Todas / Alguna».
+"""Constructor de reglas: «Todas / Alguna» y una tabla con las condiciones armadas, escritas como frases.
 
-Vistas pasivas: solo leen y muestran lo escrito. Qué significa y si es válido lo decide BacktestingService.
-El lado derecho de una condición es una caja editable: se elige un indicador de la lista («SMA 50») o se escribe un
-número («30»).
+    4 · Cuándo comprar
+    [Todas] [Alguna]  se cumplen
+    ┌ Condición ────────────────────┐
+    │ SMA 20 cruza arriba SMA 50    │   «+ Agregar condición» abre la ventana (CondicionDialog)
+    └───────────────────────────────┘   «Quitar» borra la fila elegida
+
+Vista pasiva: solo guarda y muestra las condiciones. Armarlas y comprobar que sean válidas se hace en la ventana
+y en BacktestingService.
 """
 import tkinter as tk
 from typing import Callable, List, Optional, Sequence, Tuple
 
 import ttkbootstrap as ttk
 
-from simultradia.domain.reglas.estrategia import MODOS, OPERADORES, SERIES
-from simultradia.iu.components import ActionButton, SelectField
+from simultradia.domain.reglas.estrategia import MODOS
+from simultradia.iu.backtesting import textos
+from simultradia.iu.components import ActionButton, DataTable
 from simultradia.iu.styles import ButtonStyle, Fonts, Spacing, texto_normal
 from simultradia.services.backtesting_service import SolicitudCondicion
 
-_NUEVA = SolicitudCondicion("rsi_14", "menor_que", "30")      # lo que trae una fila recién agregada
-
-
-class CondicionRow(ttk.Frame):
-    def __init__(self, parent, al_quitar: Callable[["CondicionRow"], None], al_cambiar: Callable[[], None]):
-        super().__init__(parent)
-        for columna in range(3):
-            self.columnconfigure(columna, weight=1, uniform="condicion")
-        self._izquierda = SelectField(self, None, [(clave, s.texto) for clave, s in SERIES.items()], ancho=10)
-        self._izquierda.grid(row=0, column=0, sticky="ew", padx=(0, Spacing.XS))
-        self._operador = SelectField(self, None, list(OPERADORES.items()), ancho=10)
-        self._operador.grid(row=0, column=1, sticky="ew", padx=(0, Spacing.XS))
-        self._derecha = tk.StringVar(master=self)
-        ttk.Combobox(self, textvariable=self._derecha, values=[s.texto for s in SERIES.values()], width=9,
-                     font=Fonts.BODY).grid(row=0, column=2, sticky="ew")
-        ActionButton(self, "✕", lambda: al_quitar(self), estilo=ButtonStyle.LINK).grid(
-            row=0, column=3, padx=(Spacing.XS, 0))
-        self.establecer(_NUEVA)
-        self._izquierda.al_cambiar(al_cambiar)
-        self._operador.al_cambiar(al_cambiar)
-        self._derecha.trace_add("write", lambda *_argumentos: al_cambiar())
-
-    def establecer(self, condicion: SolicitudCondicion) -> None:
-        self._izquierda.establecer(condicion.izquierda)
-        self._operador.establecer(condicion.operador)
-        self._derecha.set(condicion.derecha)
-
-    def valor(self) -> SolicitudCondicion:
-        return SolicitudCondicion(self._izquierda.obtener() or "", self._operador.obtener() or "",
-                                  self._derecha.get())
+_COLUMNAS = (("condicion", "Condición", 330, "w"),)
 
 
 class GrupoCondicionesView(ttk.Frame):
-    """«Todas / Alguna de estas condiciones» y sus filas, con «+ Agregar condición»."""
-
     def __init__(self, parent, modo: str = "todas"):
         super().__init__(parent)
         self._al_cambiar: Optional[Callable[[], None]] = None
-        self._filas: List[CondicionRow] = []
+        self._al_pedir_agregar: Optional[Callable[[], None]] = None
+        self._condiciones: List[SolicitudCondicion] = []
 
         encabezado = ttk.Frame(self)
         encabezado.pack(fill="x")
@@ -64,45 +40,60 @@ class GrupoCondicionesView(ttk.Frame):
             texto_normal(boton)
         ttk.Label(encabezado, text="de estas condiciones", font=Fonts.SMALL).pack(side="left", padx=(Spacing.SM, 0))
 
-        self._cuerpo = ttk.Frame(self)
-        self._cuerpo.pack(fill="x", pady=(Spacing.SM, 0))
-        self._vacio = ttk.Label(self._cuerpo, text="Todavía no hay condiciones.", font=Fonts.SMALL)
-        self._vacio.pack(anchor="w")
-        ActionButton(self, "+ Agregar condición", self.agregar, estilo=ButtonStyle.LIGHT_OUTLINE).pack(
-            anchor="w", pady=(Spacing.SM, 0))
+        self._tabla = DataTable(self, _COLUMNAS, alto=3)
+        self._tabla.pack(fill="x", pady=(Spacing.SM, 0))
+        self._tabla.al_seleccionar(lambda _iid: self._actualizar_boton())
+        barra = ttk.Frame(self)
+        barra.pack(fill="x", pady=(Spacing.SM, 0))
+        ActionButton(barra, "+ Agregar condición", self._pulsar_agregar, estilo=ButtonStyle.LIGHT_OUTLINE).pack(
+            side="left")
+        self._boton_quitar = ActionButton(barra, "Quitar", self._quitar, estilo=ButtonStyle.DANGER_OUTLINE)
+        self._boton_quitar.pack(side="left", padx=(Spacing.SM, 0))
+        self._pintar()
 
     def al_cambiar(self, accion: Callable[[], None]) -> None:
         self._al_cambiar = accion
 
-    def agregar(self, condicion: Optional[SolicitudCondicion] = None) -> None:
-        fila = CondicionRow(self._cuerpo, self._quitar, self._cambio)
-        if condicion is not None:
-            fila.establecer(condicion)
-        fila.pack(fill="x", pady=(0, Spacing.XS))
-        self._filas.append(fila)
-        self._vacio.pack_forget()
+    def al_pedir_agregar(self, accion: Callable[[], None]) -> None:
+        """`accion()` abre la ventana para armar una condición; cuando está lista, llega a `agregar`."""
+        self._al_pedir_agregar = accion
+
+    def agregar(self, condicion: SolicitudCondicion) -> None:
+        self._condiciones.append(condicion)
+        self._pintar()
         self._cambio()
 
     def establecer(self, modo: str, condiciones: Sequence[SolicitudCondicion]) -> None:
-        for fila in self._filas:
-            fila.destroy()
-        self._filas = []
         self._modo.set(modo if modo in MODOS else "todas")
-        for condicion in condiciones:
-            self.agregar(condicion)
-        if not self._filas:
-            self._vacio.pack(anchor="w")
+        self._condiciones = list(condiciones)
+        self._pintar()
         self._cambio()
 
     def valores(self) -> Tuple[str, Tuple[SolicitudCondicion, ...]]:
-        return self._modo.get(), tuple(fila.valor() for fila in self._filas)
+        return self._modo.get(), tuple(self._condiciones)
 
-    def _quitar(self, fila: CondicionRow) -> None:
-        self._filas.remove(fila)
-        fila.destroy()
-        if not self._filas:
-            self._vacio.pack(anchor="w")
+    # --------------------------------------------------------------- interno
+    def _pintar(self) -> None:
+        self._tabla.establecer_filas([(str(i), (textos.texto_condicion(c),), "")
+                                      for i, c in enumerate(self._condiciones)])
+        self._actualizar_boton()
+
+    def _actualizar_boton(self) -> None:
+        elegida = self._tabla.seleccionado()
+        hay = elegida is not None and elegida.isdigit() and int(elegida) < len(self._condiciones)
+        self._boton_quitar.configure(state="normal" if hay else "disabled")
+
+    def _quitar(self) -> None:
+        elegida = self._tabla.seleccionado()
+        if elegida is None or not elegida.isdigit() or int(elegida) >= len(self._condiciones):
+            return
+        del self._condiciones[int(elegida)]
+        self._pintar()
         self._cambio()
+
+    def _pulsar_agregar(self) -> None:
+        if self._al_pedir_agregar:
+            self._al_pedir_agregar()
 
     def _cambio(self) -> None:
         if self._al_cambiar:

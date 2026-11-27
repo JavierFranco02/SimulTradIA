@@ -43,7 +43,7 @@ class PruebasTextos(unittest.TestCase):
         texto = textos.describir_estrategia("BTC/USDT", sr)
         self.assertIn("Compra BTC/USDT cuando SMA 20 cruza arriba SMA 50 y RSI 14 es mayor que 40.", texto)
         self.assertIn("Vende cuando SMA 20 cruza abajo SMA 50, o si cae 5 % desde la entrada, o si sube 12 %", texto)
-        self.assertIn("apertura de la siguiente", texto)
+        self.assertTrue(texto.endswith("Invierte el 100 % del capital en cada compra."))
 
     def test_la_descripcion_con_el_formulario_incompleto_no_falla(self):
         texto = textos.describir_estrategia("", SolicitudReglas(entrada=(), tamano=""))
@@ -55,12 +55,26 @@ class PruebasTextos(unittest.TestCase):
         # la estrategia compra una vela DESPUÉS de comprar y mantener (señal al cierre, orden a la apertura siguiente)
         tarde = _resultado([100, 110, 90, 130, 140, 150, 160, 170], PLANTILLAS["comprar_mantener"].reglas)
         titulo, tono, detalle = textos.veredicto(tarde)
-        self.assertEqual((titulo, tono), ("Perdió contra comprar y mantener.", "mal"))
+        self.assertEqual((titulo, tono), ("Perdió contra comprar y mantener.", "aviso"))     # ganó, pero menos: no es rojo
         self.assertIn("Con solo 1 operación el resultado no es confiable", detalle)
+        pierde = _resultado([100, 120, 90, 80, 70, 60, 50, 40], PLANTILLAS["comprar_mantener"].reglas)
+        self.assertEqual(textos.veredicto(pierde)[:2], ("Dio lo mismo que comprar y mantener.", "aviso") if
+                         pierde.rentabilidad_pct == pierde.buy_hold_pct else ("Perdió contra comprar y mantener.", "mal"))
         igual = _resultado([100] * 8, PLANTILLAS["comprar_mantener"].reglas)
         self.assertEqual(textos.veredicto(igual)[:2], ("Dio lo mismo que comprar y mantener.", "aviso"))
         nunca = _resultado([100, 110, 120], ReglasEstrategia(GrupoCondiciones("todas", (Condicion("cierre", "mayor_que", 1e9),))))
         self.assertEqual(textos.veredicto(nunca)[:2], ("No hizo ninguna operación", "aviso"))
+
+    def test_hay_ayuda_para_cada_indicador_y_cada_comparacion(self):
+        from simultradia.domain.reglas.estrategia import OPERADORES, SERIES
+        self.assertEqual(set(textos.DESCRIPCION_SERIE), set(SERIES))
+        self.assertEqual(set(textos.DESCRIPCION_OPERADOR), set(OPERADORES))
+
+    def test_una_condicion_se_lee_como_una_frase(self):
+        self.assertEqual(textos.texto_condicion(SolicitudCondicion("sma_20", "cruza_arriba", "SMA 50")),
+                         "SMA 20 cruza arriba SMA 50")
+        self.assertEqual(textos.texto_condicion(SolicitudCondicion("rsi_14", "menor_que", " 30 ")),
+                         "RSI 14 es menor que 30")
 
     def test_motivos_y_nombre_sugerido(self):
         self.assertEqual([textos.motivo(m) for m in MotivoSalida],

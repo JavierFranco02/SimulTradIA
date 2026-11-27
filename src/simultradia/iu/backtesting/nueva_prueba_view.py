@@ -1,6 +1,7 @@
-"""Pestaña «Nueva prueba»: se arma la estrategia (plantilla, activo y periodo, costos, cuándo comprar y vender,
-protección y tamaño) y se ejecuta.
+"""Formulario de «Nueva prueba» (el panel de la izquierda): se arma la estrategia (plantilla, activo y periodo,
+costos, cuándo comprar y vender, protección y tamaño) y se ejecuta. Los resultados salen al lado (ResultadosView).
 
+Las condiciones se arman en una ventana emergente (CondicionDialog) y quedan en una tabla de frases.
 Vista pasiva: BacktestingController decide qué hacer con lo que el usuario pulsa. Abajo, siempre visible, un resumen
 en lenguaje simple de lo que hará la estrategia con lo que está escrito ahora.
 """
@@ -19,7 +20,7 @@ from simultradia.iu.backtesting.ajuste import ajustar_texto
 from simultradia.iu.backtesting.condiciones import GrupoCondicionesView
 from simultradia.iu.components import ActionButton, Card, ScrollFrame, SelectField
 from simultradia.iu.styles import ButtonStyle, Fonts, Spacing
-from simultradia.services.backtesting_service import SolicitudBacktest, SolicitudReglas
+from simultradia.services.backtesting_service import SolicitudBacktest, SolicitudCondicion, SolicitudReglas
 
 _RANGOS = (("1 año", 365), ("3 años", 3 * 365), ("5 años", 5 * 365), ("Todo", 3650))
 _RANGO_INICIAL = 3 * 365
@@ -28,15 +29,16 @@ _DIA_MES_ANO = "%d/%m/%Y"
 
 class NuevaPruebaView(ttk.Frame):
     def __init__(self, parent):
-        super().__init__(parent)
+        super().__init__(parent, padding=(0, 0, Spacing.SM, 0))      # un respiro junto al borde que se arrastra
         self._al_elegir_plantilla: Optional[Callable[[str], None]] = None
         self._al_ejecutar: Optional[Callable[[], None]] = None
         self._al_guardar_estrategia: Optional[Callable[[], None]] = None
+        self._al_pedir_condicion: Optional[Callable[[str], None]] = None
         self._tickers: Dict[str, str] = {}              # id del activo -> ticker
 
         # --- barra de abajo (se crea primero para que quede abajo del todo): resumen y botones
         barra = ttk.Frame(self)
-        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
+        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0), padx=Spacing.SM)
         marco_resumen = Card(barra)
         marco_resumen.pack(fill="x")
         ttk.Label(marco_resumen.cuerpo, text="Qué hará esta estrategia", font=Fonts.VALUE).pack(anchor="w")
@@ -50,16 +52,10 @@ class NuevaPruebaView(ttk.Frame):
         ActionButton(botones, "Guardar estrategia", self._pulsar_guardar_estrategia,
                      estilo=ButtonStyle.LIGHT_OUTLINE).pack(side="left")
 
-        # --- el formulario, en dos columnas dentro de un marco que se desplaza si no cabe
-        marco = ScrollFrame(self, ancho=700, padding=0)
+        # --- el formulario: una columna dentro de un marco que se desplaza si no cabe
+        marco = ScrollFrame(self, ancho=380, padding=Spacing.SM)
         marco.pack(fill="both", expand=True)
-        cuerpo = marco.cuerpo
-        cuerpo.columnconfigure(0, weight=1, uniform="columna")
-        cuerpo.columnconfigure(1, weight=1, uniform="columna")
-        izquierda = ttk.Frame(cuerpo)
-        izquierda.grid(row=0, column=0, sticky="new", padx=(0, Spacing.SM))
-        derecha = ttk.Frame(cuerpo)
-        derecha.grid(row=0, column=1, sticky="new")
+        izquierda = derecha = marco.cuerpo
 
         # 1 · plantilla
         tarjeta = self._tarjeta(izquierda, "1 · Empieza desde una plantilla")
@@ -88,7 +84,7 @@ class NuevaPruebaView(ttk.Frame):
             ActionButton(atajos, texto, lambda d=dias: self._pulsar_rango(d), estilo=ButtonStyle.LIGHT_OUTLINE
                          ).pack(side="left", padx=(0, Spacing.XS))
         ttk.Label(tarjeta, text="Velas de 1 día (hay hasta 10 años de historia). Fechas: día/mes/año.",
-                  font=Fonts.SMALL).pack(anchor="w", pady=(Spacing.SM, 0))
+                  font=Fonts.SMALL, wraplength=340, justify="left").pack(anchor="w", pady=(Spacing.SM, 0))
 
         # 3 · dinero y costos
         tarjeta = self._tarjeta(izquierda, "3 · Dinero y costos")
@@ -116,9 +112,12 @@ class NuevaPruebaView(ttk.Frame):
         self._stop_loss = self._fila(tarjeta, "Stop-loss (% bajo la entrada)")
         self._take_profit = self._fila(tarjeta, "Take-profit (% sobre la entrada)")
         self._tamano = self._fila(tarjeta, "Invertir (% del capital)")
-        ttk.Label(tarjeta, text="Déjalos vacíos para no usar stop-loss ni take-profit. Una posición a la vez; "
-                                "sin apalancamiento ni cortos.", font=Fonts.SMALL, justify="left",
-                  wraplength=360).pack(anchor="w", pady=(Spacing.SM, 0))
+        nota = ttk.Label(tarjeta, text="Déjalos vacíos para no usar stop-loss ni take-profit. Una posición a la vez; "
+                                       "sin apalancamiento ni cortos. La señal se mira al cierre de la vela y la "
+                                       "orden se ejecuta en la apertura de la siguiente.", font=Fonts.SMALL, justify="left",
+                         wraplength=340)
+        nota.pack(anchor="w", pady=(Spacing.SM, 0))
+        ajustar_texto(tarjeta, nota)
 
         # valores iniciales y, al final (cuando todo existe), el resumen que se actualiza solo
         hasta = date.today()
@@ -132,6 +131,8 @@ class NuevaPruebaView(ttk.Frame):
             variable.trace_add("write", lambda *_argumentos: self._actualizar_resumen())
         self._entrada.al_cambiar(self._actualizar_resumen)
         self._salida.al_cambiar(self._actualizar_resumen)
+        self._entrada.al_pedir_agregar(lambda: self._pedir_condicion("entrada"))
+        self._salida.al_pedir_agregar(lambda: self._pedir_condicion("salida"))
         self._activo.al_cambiar(self._actualizar_resumen)
         self._actualizar_resumen()
 
@@ -161,10 +162,13 @@ class NuevaPruebaView(ttk.Frame):
         return variable
 
     def vincular_acciones(self, al_elegir_plantilla: Callable[[str], None], al_ejecutar: Callable[[], None],
-                          al_guardar_estrategia: Callable[[], None]) -> None:
+                          al_guardar_estrategia: Callable[[], None],
+                          al_pedir_condicion: Callable[[str], None]) -> None:
+        """`al_pedir_condicion("entrada" | "salida")`: el usuario pulsó «+ Agregar condición» de ese grupo."""
         self._al_elegir_plantilla = al_elegir_plantilla
         self._al_ejecutar = al_ejecutar
         self._al_guardar_estrategia = al_guardar_estrategia
+        self._al_pedir_condicion = al_pedir_condicion
 
     # --------------------------------------------- lo que el controlador lee
     def reglas(self) -> SolicitudReglas:
@@ -202,6 +206,10 @@ class NuevaPruebaView(ttk.Frame):
     def establecer_plantilla(self, clave: str) -> None:
         self._plantilla.establecer(clave)
         self._mostrar_descripcion()
+
+    def agregar_condicion(self, grupo: str, condicion: SolicitudCondicion) -> None:
+        """Pone una condición ya comprobada en la tabla de compra («entrada») o de venta («salida»)."""
+        (self._entrada if grupo == "entrada" else self._salida).agregar(condicion)
 
     def establecer_reglas(self, reglas: ReglasEstrategia) -> None:
         r = textos.reglas_a_texto(reglas)
@@ -246,6 +254,10 @@ class NuevaPruebaView(ttk.Frame):
         hasta = date.today()
         self._desde.set((hasta - timedelta(days=dias)).strftime(_DIA_MES_ANO))
         self._hasta.set(hasta.strftime(_DIA_MES_ANO))
+
+    def _pedir_condicion(self, grupo: str) -> None:
+        if self._al_pedir_condicion:
+            self._al_pedir_condicion(grupo)
 
     def _pulsar_ejecutar(self) -> None:
         if self._al_ejecutar:

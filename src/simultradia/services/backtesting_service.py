@@ -120,9 +120,9 @@ def _grupo(modo: str, condiciones: Tuple[SolicitudCondicion, ...], que: str,
     for c in condiciones:
         derecha = _operando(c.derecha)
         if c.izquierda not in SERIES or c.operador not in OPERADORES:
-            return None, "Revisa las condiciones de %s: falta elegir el indicador o la comparación." % que
+            return None, "Revisa las condiciones para %s: falta elegir el indicador o la comparación." % que
         if derecha is None:
-            return None, ("En las condiciones de %s, «%s» no es un número ni un indicador (por ejemplo: 30 o SMA 50)."
+            return None, ("En las condiciones para %s, «%s» no es un número ni un indicador (por ejemplo: 30 o SMA 50)."
                           % (que, c.derecha.strip()))
         leidas.append(Condicion(c.izquierda, c.operador, derecha))
     return GrupoCondiciones(modo, tuple(leidas)), None
@@ -156,6 +156,18 @@ class BacktestingService:
             return serializacion.desde_dict(detalle)
         except (ValueError, KeyError, TypeError) as error:
             raise ErrorOperacionInvalida("Esa prueba guardada ya no se puede abrir.") from error
+
+    @staticmethod
+    def validar_condicion(condicion: SolicitudCondicion) -> SolicitudCondicion:
+        """Comprueba una condición armada en la ventana «Agregar condición» y la deja escrita tal como se mostrará
+        («sma 50» -> «SMA 50»). No toca la base. Lanza DatosInvalidos con la clave «derecha»."""
+        derecha = _operando(condicion.derecha)
+        if condicion.izquierda not in SERIES or condicion.operador not in OPERADORES:
+            raise DatosInvalidos({"derecha": "Revisa la condición: falta elegir el indicador o la comparación."})
+        if derecha is None:
+            raise DatosInvalidos({"derecha": "Escribe un número (por ejemplo: 30 o -0,5)."})
+        return SolicitudCondicion(condicion.izquierda, condicion.operador,
+                                  SERIES[derecha].texto if isinstance(derecha, str) else condicion.derecha.strip())
 
     # ------------------------------------------------------------ simular
     def ejecutar(self, actor: Usuario, solicitud: SolicitudBacktest) -> ResultadoBacktest:

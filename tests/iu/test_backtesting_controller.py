@@ -10,11 +10,12 @@ from simultradia.domain.entities.usuario_entity import Usuario
 from simultradia.domain.reglas.estrategia import PLANTILLAS
 from simultradia.iu.backtesting.backtesting_controller import BacktestingController
 from simultradia.iu.backtesting.textos import reglas_a_texto
-from simultradia.services.backtesting_service import EstadoBacktesting, SolicitudBacktest
+from simultradia.services.backtesting_service import EstadoBacktesting, SolicitudBacktest, SolicitudCondicion
 from tests.fakes import EjecutorDiferido, ServicioGenerico, en_el_acto
 
 _HILO = "simultradia.iu.base.panel_controller.ejecutar_en_hilo"
 _REGLAS = PLANTILLAS["rsi_sobreventa"].reglas
+COND_OK = SolicitudCondicion("sma_50", "mayor_que", "SMA 50")
 
 
 class _Vista:
@@ -44,9 +45,10 @@ class _Vista:
     def mostrar_pruebas(self, pruebas): self.eventos.append(("pruebas", pruebas))
     def mostrar_estrategias(self, estrategias): self.eventos.append(("estrategias", estrategias))
     def ir_a(self, pestana): self.eventos.append(("ir_a", pestana))
-    def mostrar_errores_nombre(self, errores): self.eventos.append(("errores_nombre", dict(errores)))
-    def limpiar_errores_nombre(self): self.eventos.append(("limpiar_errores_nombre",))
+    def mostrar_errores_dialogo(self, errores): self.eventos.append(("errores_dialogo", dict(errores)))
+    def limpiar_errores_dialogo(self): self.eventos.append(("limpiar_errores_dialogo",))
     def cerrar_dialogo(self): self.eventos.append(("cerrar_dialogo",))
+    def agregar_condicion(self, grupo, condicion): self.eventos.append(("condicion", grupo, condicion))
 
     def ultimo(self, nombre):
         coincidencias = [e for e in self.eventos if e[0] == nombre]
@@ -71,7 +73,7 @@ class PruebasBacktestingController(unittest.TestCase):
 
     def _crear(self, vista=None, estrategias=(), **respuestas):
         vista = vista or _Vista()
-        base = dict(obtener_estado=_estado(estrategias), ejecutar="RESULTADO", guardar_estrategia="E", guardar_resultado=7,
+        base = dict(obtener_estado=_estado(estrategias), ejecutar="RESULTADO", validar_condicion=COND_OK, guardar_estrategia="E", guardar_resultado=7,
                     abrir="ABIERTO", borrar_prueba=None, borrar_estrategia=None)
         base.update(respuestas)
         servicio = ServicioGenerico(**base)
@@ -119,8 +121,9 @@ class PruebasBacktestingController(unittest.TestCase):
         vista.acciones["al_ejecutar"]()
         self.assertEqual(servicio.llamadas[0][:2], ("ejecutar", self.ana))
         self.assertIsInstance(servicio.llamadas[0][2], SolicitudBacktest)
+        # el resultado sale en el mismo panel: no se cambia de pestaña
         self.assertEqual([e for e in vista.eventos if e[0] in ("ocupado", "resultado", "ir_a")],
-                         [("ocupado", True), ("ocupado", False), ("resultado", "RESULTADO"), ("ir_a", "resultados")])
+                         [("ocupado", True), ("ocupado", False), ("resultado", "RESULTADO")])
 
     def test_un_error_de_validacion_libera_el_boton_y_se_muestra(self):
         vista, _, _ = self._crear(ejecutar=DatosInvalidos({"capital": "Capital mal.", "desde": "Fecha mal."}))
@@ -149,6 +152,22 @@ class PruebasBacktestingController(unittest.TestCase):
             ejecutor.terminar_todo()
         self.assertEqual(vista.cuantos("resultado"), 0)
 
+    # ------------------------------------------------------------- condiciones
+    def test_una_condicion_valida_cierra_la_ventana_y_pasa_a_la_tabla_de_su_grupo(self):
+        vista, servicio, _ = self._crear()
+        entrante = SolicitudCondicion("sma_50", "mayor_que", "sma 50")
+        vista.acciones["al_agregar_condicion"]("salida", entrante)
+        self.assertEqual(servicio.llamadas, [("validar_condicion", entrante)])
+        self.assertEqual(vista.ultimo("condicion"), ("salida", COND_OK))               # ya escrita como se mostrará
+        self.assertEqual(vista.cuantos("cerrar_dialogo"), 1)
+        self.assertEqual(vista.cuantos("errores_dialogo"), 0)
+
+    def test_una_condicion_incorrecta_deja_la_ventana_abierta_con_el_error(self):
+        vista, _, _ = self._crear(validar_condicion=DatosInvalidos({"derecha": "Escribe un número."}))
+        vista.acciones["al_agregar_condicion"]("entrada", SolicitudCondicion("rsi_14", "menor_que", "mucho"))
+        self.assertEqual(vista.ultimo("errores_dialogo"), ({"derecha": "Escribe un número."},))
+        self.assertEqual((vista.cuantos("condicion"), vista.cuantos("cerrar_dialogo")), (0, 0))
+
     # ---------------------------------------------------------------- guardar
     def test_guardar_estrategia_cierra_la_ventana_avisa_y_refresca(self):
         vista, servicio, _ = self._crear()
@@ -161,7 +180,7 @@ class PruebasBacktestingController(unittest.TestCase):
     def test_un_nombre_incorrecto_va_a_la_ventana_y_no_la_cierra(self):
         vista, _, _ = self._crear(guardar_estrategia=DatosInvalidos({"nombre": "Ya existe."}))
         vista.acciones["al_guardar_estrategia"]("Repetida")
-        self.assertEqual(vista.ultimo("errores_nombre"), ({"nombre": "Ya existe."},))
+        self.assertEqual(vista.ultimo("errores_dialogo"), ({"nombre": "Ya existe."},))
         self.assertEqual((vista.cuantos("cerrar_dialogo"), vista.errores, vista.exitos), (0, [], []))
 
     def test_guardar_resultado_guarda_el_ultimo_resultado_mostrado(self):
@@ -181,7 +200,7 @@ class PruebasBacktestingController(unittest.TestCase):
         vista.acciones["al_ver_prueba"]()
         self.assertEqual(servicio.llamadas[0], ("abrir", self.ana, 3))
         self.assertEqual([e[0] for e in vista.eventos], ["cargar_prueba", "resultado", "ir_a"])
-        self.assertEqual(vista.ultimo("ir_a"), ("resultados",))
+        self.assertEqual(vista.ultimo("ir_a"), ("nueva",))
 
     def test_sin_nada_elegido_no_hace_nada(self):
         vista, servicio, _ = self._crear()

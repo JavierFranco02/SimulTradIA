@@ -183,6 +183,26 @@ class PruebasEjecutar(_Base):
                     llamada(actor)
 
 
+class PruebasCondicion(_Base):
+    def test_deja_la_condicion_escrita_como_se_mostrara(self):
+        validar = self.servicio.validar_condicion
+        self.assertEqual(validar(SolicitudCondicion("sma_20", "cruza_arriba", " sma 50 ")),
+                         SolicitudCondicion("sma_20", "cruza_arriba", "SMA 50"))
+        self.assertEqual(validar(SolicitudCondicion("rsi_14", "menor_que", " 30,5 ")),
+                         SolicitudCondicion("rsi_14", "menor_que", "30,5"))
+        self.assertEqual(validar(SolicitudCondicion("macd", "cruza_arriba", "-0,5")).derecha, "-0,5")
+
+    def test_rechaza_lo_que_no_es_un_numero_ni_un_indicador(self):
+        for derecha in ("", "mucho", "1e999", "nan"):
+            with self.subTest(derecha=derecha):
+                self.assertEqual(list(self._errores(self.servicio.validar_condicion,
+                                                    SolicitudCondicion("rsi_14", "menor_que", derecha))), ["derecha"])
+        self.assertEqual(list(self._errores(self.servicio.validar_condicion,
+                                            SolicitudCondicion("inventada", "menor_que", "30"))), ["derecha"])
+        self.assertEqual(list(self._errores(self.servicio.validar_condicion,
+                                            SolicitudCondicion("rsi_14", "inventado", "30"))), ["derecha"])
+
+
 class PruebasGuardar(_Base):
     def test_guardar_estrategia_y_su_nombre(self):
         e = self.servicio.guardar_estrategia(ANA, "  Mi cruce ", _reglas_texto())
