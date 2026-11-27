@@ -52,6 +52,11 @@ def porcentaje(valor: Decimal, con_signo: bool = False) -> str:
     return _signo(valor, con_signo) + _numero(valor) + _ESPACIO + "%"
 
 
+def puntos(valor: Decimal, con_signo: bool = False) -> str:
+    """Diferencia entre dos porcentajes: +2,22 pts."""
+    return _signo(valor, con_signo) + _numero(valor) + _ESPACIO + "pts"
+
+
 def compacto(valor: Decimal) -> str:
     """Números grandes abreviados: 1 250 000 -> "1,25 M" (K = miles, M = millones, B = miles de millones)."""
     for limite, sufijo in ((Decimal(10) ** 9, "B"), (Decimal(10) ** 6, "M"), (Decimal(10) ** 3, "K")):

@@ -1,7 +1,8 @@
 """Controlador de Replay: abre o reanuda la sesión, avanza las velas (a mano o reproduciendo) y lanza las órdenes.
 
   - Al abrir pide el estado de la sesión en curso; si no hay ninguna, abre la ventana de «Nueva sesión» y pide el
-    historial de sesiones terminadas (que se ve en la pantalla de invitación: ver el resultado de una o eliminarla).
+    historial de sesiones terminadas (que se ve en esa misma pantalla: al elegir una se ve su resultado a la derecha,
+    y se puede eliminar). Al terminar una sesión se vuelve a ese historial con la recién terminada elegida.
   - «Reproducir» avanza solo, a la velocidad elegida: pide un avance, espera su respuesta y programa el siguiente
     (nunca hay dos avances a la vez). Se pausa sola al llegar al final y, si el usuario lo pidió, cuando una orden
     límite o un stop-loss / take-profit se ejecuta.
@@ -26,14 +27,15 @@ class ReplayController(PanelController):
         self._al_final = False
         self._abriendo = False            # ya se pidió la lista de activos para la ventana de nueva sesión
         self._creando = False             # ya se pidió crear una sesión y la respuesta no ha llegado
-        self._viendo = False              # ya se pidió el detalle de una sesión del historial
+        self._detalle = 0                 # número de la última petición de detalle (las viejas se descartan)
+        self._elegir = None               # sesión recién terminada: queda elegida al llegar el historial
         vista.vincular_acciones(
             al_nueva_sesion=self.nueva_sesion, al_comenzar=self.comenzar, al_reproducir=self.alternar_reproduccion,
             al_avanzar=self.avanzar, al_cambiar_velocidad=self._cambiar_velocidad,
             al_cambiar_orden=self._actualizar_estimacion, al_cambiar_lado=self.cambiar_lado,
             al_porcentaje=self.elegir_porcentaje, al_enviar=self.enviar, al_cerrar_posicion=self.cerrar_posicion,
             al_cancelar_orden=self.cancelar_orden, al_guardar_proteccion=self.guardar_proteccion,
-            al_terminar=self.terminar, al_ver_sesion=self.ver_sesion, al_eliminar_sesion=self.eliminar_sesion)
+            al_terminar=self.terminar, al_elegir_sesion=self.elegir_sesion, al_eliminar_sesion=self.eliminar_sesion)
 
     def cargar(self) -> None:
         """Pide la sesión en curso; si no hay, ofrece empezar una."""
@@ -77,24 +79,27 @@ class ReplayController(PanelController):
 
     def _al_historial(self, sesiones) -> None:
         self._recuperado("historial")
-        self._vista.mostrar_historial(sesiones)
+        elegir, self._elegir = self._elegir, None
+        self._vista.mostrar_historial(sesiones, elegir)
 
-    def ver_sesion(self, id_sesion: str) -> None:
-        """Abre el resultado de una sesión terminada (el mismo cuadro que se vio al terminarla)."""
-        if self._viendo or not id_sesion:
+    def elegir_sesion(self, id_sesion) -> None:
+        """Se eligió (o se dejó de elegir) una sesión de la lista: pide su resultado para mostrarlo al lado."""
+        self._detalle += 1
+        numero, actor = self._detalle, self._session.usuario
+        if not id_sesion:
+            self._vista.mostrar_detalle(None)
             return
-        self._viendo = True
-        actor = self._session.usuario
-        self._ejecutar(lambda: self._servicio.detalle(actor, int(id_sesion)), al_terminar=self._al_detalle,
-                       al_fallar=self._al_fallar_detalle)
+        self._ejecutar(lambda: self._servicio.detalle(actor, int(id_sesion)),
+                       al_terminar=lambda resultado: self._al_detalle(numero, resultado),
+                       al_fallar=lambda error: self._al_fallar_detalle(numero, error))
 
-    def _al_detalle(self, resultado) -> None:
-        self._viendo = False
-        self._vista.mostrar_resultado(resultado)
+    def _al_detalle(self, numero: int, resultado) -> None:
+        if numero == self._detalle:
+            self._vista.mostrar_detalle(resultado)
 
-    def _al_fallar_detalle(self, error: Exception) -> None:
-        self._viendo = False
-        self._al_fallar(error)
+    def _al_fallar_detalle(self, numero: int, error: Exception) -> None:
+        if numero == self._detalle:
+            self._al_fallar(error)
 
     def eliminar_sesion(self, id_sesion: str) -> None:
         if not id_sesion or self._vista.ocupado:
@@ -307,7 +312,7 @@ class ReplayController(PanelController):
 
     def _al_terminada(self, resultado) -> None:
         self._vista.establecer_ocupado(False)
-        self._vista.mostrar_resultado(resultado)
+        self._elegir = str(resultado.sesion.id_sesion)      # al volver al historial queda elegida esta
         self._pedir_estado()
 
     def _al_enviar(self, resultado) -> None:

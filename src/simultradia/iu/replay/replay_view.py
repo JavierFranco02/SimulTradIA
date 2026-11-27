@@ -7,11 +7,12 @@ historial; a la derecha, el ticket de orden, que ocupa todo el alto. Es el mismo
 calculadora de riesgo (necesita velas diarias de HOY y aquí se vería el futuro).
 
 Vista pasiva: ReplayController le dice qué mostrar y recibe lo que el usuario pulsa. Sin sesión en curso muestra
-una invitación a empezar una.
+el historial: la lista de sesiones terminadas y, al lado, el resultado de la que esté elegida (también la que se
+acaba de terminar). Sin ninguna, una guía para empezar.
 """
 import tkinter as tk
 from datetime import timedelta
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 from tkinter import messagebox
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -28,7 +29,7 @@ from simultradia.iu.components.candle_render import OpcionesGrafico
 from simultradia.iu.formato import TIPO_SINGULAR, compacto, dinero, fecha_hora, porcentaje, precio, unidades
 from simultradia.iu.operar.proteccion_dialog import EditarProteccionDialog
 from simultradia.iu.replay.nueva_sesion_dialog import NuevaSesionDialog
-from simultradia.iu.replay.resultado_dialog import ResultadoDialog
+from simultradia.iu.replay.resultado_panel import ResultadoPanel
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Spacing
 from simultradia.services.operar_service import PosicionValorada, ResumenOperar, SolicitudOrden
 from simultradia.services.replay_service import EstadoReplay, OpcionActivo, ResultadoReplay
@@ -53,11 +54,10 @@ _COLUMNAS_HISTORIAL = (
     ("estado", "Estado", 90, "center"), ("nota", "Nota", 240, "w"),
 )
 _COLUMNAS_SESIONES = (
-    ("fecha", "Terminada", 130, "center"), ("activo", "Activo", 110, "w"), ("intervalo", "Velas", 70, "center"),
-    ("rango", "Rango repasado", 190, "center"), ("rentabilidad", "Rentabilidad", 100, "e"),
-    ("mantener", "Comprar y mantener", 140, "e"), ("caida", "Caída máx.", 90, "e"),
-    ("operaciones", "Operaciones", 100, "e"), ("acierto", "Acierto", 80, "e"),
+    ("fecha", "Terminada", 110, "center"), ("activo", "Activo", 95, "w"), ("rango", "Rango repasado", 175, "center"),
+    ("rentabilidad", "Rentab.", 90, "e"), ("mantener", "vs. mantener", 110, "e"),
 )
+_ANCHO_LISTA = 600
 _INTERVALO_TEXTO = {IntervaloVela.M15: "15 min", IntervaloVela.H1: "1 h", IntervaloVela.D1: "1 día"}
 _ANCHO_TICKET = 340
 _PROPORCION_GRAFICO = 0.66
@@ -77,23 +77,19 @@ _INDICADORES = (
 
 
 def _fila_sesion(s: SesionReplay):
-    """Una fila del historial. Las sesiones muy antiguas (sin resumen guardado) muestran «—» en las cifras."""
+    """Una fila de la lista de sesiones. Las muy antiguas (sin resumen guardado) muestran «—» en las cifras."""
     ultimo_dia = s.fecha_fin - timedelta(microseconds=1)
-    rango = "%s – %s" % (s.fecha_inicio.strftime("%d/%m/%Y"), ultimo_dia.strftime("%d/%m/%Y"))
+    rango = "%s – %s · %s" % (s.fecha_inicio.strftime("%d/%m"), ultimo_dia.strftime("%d/%m"),
+                              _INTERVALO_TEXTO.get(s.intervalo, s.intervalo.value))
+    terminada = fecha_hora(s.finalizada_en)                 # "26/11/2026 21:46" -> "26/11 21:46"
     r = s.resumen
     if r is None:
-        cifras, etiqueta = ("—", "—", "—", "—", "—"), ""
+        cifras, etiqueta = ("—", "—"), ""
     else:
         mantener = "—" if r.buscar_mantener_pct is None else porcentaje(r.buscar_mantener_pct, con_signo=True)
-        acierto = "—"
-        if r.total_operaciones:
-            acierto = porcentaje((Decimal(r.operaciones_ganadoras) * 100 / r.total_operaciones).quantize(
-                Decimal("0.01"), rounding=ROUND_HALF_UP))
-        cifras = (porcentaje(r.rentabilidad_pct, con_signo=True), mantener, porcentaje(r.caida_maxima_pct),
-                  str(r.total_operaciones), acierto)
+        cifras = (porcentaje(r.rentabilidad_pct, con_signo=True), mantener)
         etiqueta = "alza" if r.rentabilidad_pct > 0 else "baja" if r.rentabilidad_pct < 0 else ""
-    return (str(s.id_sesion), (fecha_hora(s.finalizada_en), s.ticker, _INTERVALO_TEXTO.get(s.intervalo, s.intervalo.value),
-                               rango) + cifras, etiqueta)
+    return (str(s.id_sesion), ("%s %s" % (terminada[:5], terminada[-5:]), s.ticker, rango) + cifras, etiqueta)
 
 
 def _niveles(valor: Optional[Decimal]) -> str:
@@ -111,15 +107,9 @@ class ReplayView(PanelView):
         self._ticker = ""
         self._intervalo = None
 
-        # --- sin sesión: una invitación
-        self._vacio = ttk.Frame(self)
-        ttk.Label(self._vacio, text="Replay", font=Fonts.TITLE).pack(pady=(Spacing.LG * 2, Spacing.XS))
-        ttk.Label(self._vacio, font=Fonts.SUBTITLE, justify="center", wraplength=520,
-                  text="Repasa un tramo del pasado vela a vela y opera como si fuera ahora, sin ver lo que viene. "
-                       "Sirve para practicar sin arriesgar dinero."
-                  ).pack(pady=(0, Spacing.MD))
-        ActionButton(self._vacio, "Nueva sesión", lambda: self._llamar("al_nueva_sesion"),
-                     estilo=ButtonStyle.SUCCESS).pack(ipady=6, ipadx=12)
+        # --- sin sesión: el historial (lista de sesiones terminadas + resultado de la elegida)
+        self._ids_sesiones: List[str] = []
+        self._vacio = ttk.Frame(self, padding=Spacing.MD)
         self._crear_historial(self._vacio)
         self._vacio.pack(fill="both", expand=True)
 
@@ -159,33 +149,86 @@ class ReplayView(PanelView):
         return marco, variable, entrada
 
     def _crear_historial(self, padre) -> None:
-        """Las sesiones terminadas: se ven en la pantalla de invitación, solo si hay alguna."""
-        self._marco_historial = ttk.Frame(padre)
-        ttk.Label(self._marco_historial, text="Sesiones anteriores", font=Fonts.HEADING
-                  ).pack(anchor="w", pady=(Spacing.LG, Spacing.SM))
-        barra = ttk.Frame(self._marco_historial)
-        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
-        self._boton_ver = ActionButton(barra, "Ver resultado", lambda: self._con_sesion_elegida("al_ver_sesion"),
-                                       estilo=ButtonStyle.LIGHT_OUTLINE)
-        self._boton_ver.pack(side="left")
-        self._boton_eliminar = ActionButton(barra, "Eliminar", lambda: self._con_sesion_elegida("al_eliminar_sesion"),
-                                            estilo=ButtonStyle.DANGER_OUTLINE)
-        self._boton_eliminar.pack(side="left", padx=(Spacing.SM, 0))
-        self._tabla_sesiones = DataTable(self._marco_historial, _COLUMNAS_SESIONES)
-        self._tabla_sesiones.pack(fill="both", expand=True)
-        self._tabla_sesiones.al_doble_clic(lambda iid: self._llamar("al_ver_sesion", iid))
+        """Arriba el título y «Nueva sesión»; debajo, a la izquierda la lista de sesiones terminadas y a la derecha
+        el resultado de la elegida. Sin ninguna sesión terminada se ve una guía de tres pasos."""
+        franja = ttk.Frame(padre)
+        franja.pack(fill="x")
+        textos = ttk.Frame(franja)
+        textos.pack(side="left")
+        ttk.Label(textos, text="Replay", font=Fonts.TITLE).pack(anchor="w")
+        ttk.Label(textos, font=Fonts.SUBTITLE, justify="left", wraplength=640,
+                  text="Repasa un tramo del pasado vela a vela y opera como si fuera ahora, sin ver lo que viene."
+                  ).pack(anchor="w")
+        ActionButton(franja, "Nueva sesión", lambda: self._llamar("al_nueva_sesion"),
+                     estilo=ButtonStyle.SUCCESS).pack(side="right", ipady=4, ipadx=10)
 
-    def _con_sesion_elegida(self, accion: str) -> None:
+        self._cuerpo_historial = ttk.Frame(padre)
+        self._cuerpo_historial.columnconfigure(0, minsize=_ANCHO_LISTA)
+        self._cuerpo_historial.columnconfigure(1, weight=1)
+        self._cuerpo_historial.rowconfigure(0, weight=1)
+        lista = ttk.Frame(self._cuerpo_historial)
+        lista.grid(row=0, column=0, sticky="nsew", padx=(0, Spacing.LG))
+        encabezado = ttk.Frame(lista)
+        encabezado.pack(fill="x", pady=(0, Spacing.SM))
+        ttk.Label(encabezado, text="Sesiones anteriores", font=Fonts.HEADING).pack(side="left")
+        self._cuenta_sesiones = ttk.Label(encabezado, text="", font=Fonts.SMALL)
+        self._cuenta_sesiones.pack(side="right")
+        barra = ttk.Frame(lista)
+        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
+        ActionButton(barra, "Eliminar", self._eliminar_elegida, estilo=ButtonStyle.DANGER_OUTLINE).pack(side="left")
+        self._tabla_sesiones = DataTable(lista, _COLUMNAS_SESIONES)
+        self._tabla_sesiones.pack(fill="both", expand=True)
+        self._tabla_sesiones.al_seleccionar(lambda iid: self._llamar("al_elegir_sesion", iid))
+        self._panel_resultado = ResultadoPanel(self._cuerpo_historial)
+        self._panel_resultado.grid(row=0, column=1, sticky="nsew")
+
+        self._estado_vacio = Card(padre, padding=Spacing.LG)
+        c = self._estado_vacio.cuerpo
+        ttk.Label(c, text="Aún no terminaste ninguna sesión", font=Fonts.HEADING).pack(anchor="w")
+        ttk.Label(c, font=Fonts.SUBTITLE, text="Cuando termines una, aparecerá aquí con su resultado para que "
+                                                "puedas compararlas.").pack(anchor="w", pady=(0, Spacing.LG))
+        pasos = ttk.Frame(c)
+        pasos.pack(fill="x")
+        for columna, (titulo, texto) in enumerate((
+                ("1  Elige un activo y un rango", "Un tramo ya cerrado, con el capital con el que quieres practicar."),
+                ("2  Avanza vela a vela y opera", "Compra, vende y usa stop-loss sin ver lo que viene después."),
+                ("3  Revisa tu resultado", "Rentabilidad, comparación con comprar y mantener y cada operación."))):
+            pasos.columnconfigure(columna, weight=1, uniform="paso")
+            marco = ttk.Frame(pasos)
+            marco.grid(row=0, column=columna, sticky="nw", padx=(0, Spacing.LG))
+            ttk.Label(marco, text=titulo, font=Fonts.BODY).pack(anchor="w")
+            ttk.Label(marco, text=texto, font=Fonts.SMALL, wraplength=300, justify="left").pack(anchor="w")
+
+    def _eliminar_elegida(self) -> None:
         iid = self._tabla_sesiones.seleccionado()
         if iid is not None:
-            self._llamar(accion, iid)
+            self._llamar("al_eliminar_sesion", iid)
 
-    def mostrar_historial(self, sesiones: List[SesionReplay]) -> None:
+    def mostrar_historial(self, sesiones: List[SesionReplay], elegir: Optional[str] = None) -> None:
+        """Pinta la lista. Queda elegida `elegir` (la que se acaba de terminar); si no, la que ya estaba elegida; y si
+        ya no existe (se eliminó), la que ocupa su lugar."""
         if not sesiones:
-            self._marco_historial.pack_forget()
+            self._cuerpo_historial.pack_forget()
+            self._estado_vacio.pack(fill="x", pady=(Spacing.LG, 0))
+            self._ids_sesiones = []
+            self._panel_resultado.mostrar(None)
             return
+        self._estado_vacio.pack_forget()
+        self._cuerpo_historial.pack(fill="both", expand=True, pady=(Spacing.LG, 0))
+        anterior = self._tabla_sesiones.seleccionado()
+        indice = self._ids_sesiones.index(anterior) if anterior in self._ids_sesiones else 0
+        ids = [str(s.id_sesion) for s in sesiones]
+        self._ids_sesiones = ids
+        self._cuenta_sesiones.configure(text="%d sesion%s" % (len(ids), "" if len(ids) == 1 else "es"))
         self._tabla_sesiones.establecer_filas([_fila_sesion(s) for s in sesiones])
-        self._marco_historial.pack(fill="both", expand=True, padx=Spacing.MD)
+        destino = elegir if elegir in ids else anterior if anterior in ids else ids[min(indice, len(ids) - 1)]
+        if destino == anterior:         # sigue elegida la misma fila: no habrá aviso de selección, se pide a mano
+            self._llamar("al_elegir_sesion", destino)
+        else:
+            self._tabla_sesiones.seleccionar(destino)
+
+    def mostrar_detalle(self, resultado: Optional[ResultadoReplay]) -> None:
+        self._panel_resultado.mostrar(resultado)
 
     def _crear_cabecera(self, padre) -> None:
         franja = ttk.Frame(padre)
@@ -406,7 +449,7 @@ class ReplayView(PanelView):
     def vincular_acciones(self, **acciones: Callable) -> None:
         """al_nueva_sesion, al_comenzar, al_reproducir, al_avanzar, al_cambiar_velocidad, al_cambiar_orden,
         al_cambiar_lado, al_porcentaje, al_enviar, al_cerrar_posicion, al_cancelar_orden, al_guardar_proteccion,
-        al_terminar, al_ver_sesion, al_eliminar_sesion."""
+        al_terminar, al_elegir_sesion, al_eliminar_sesion."""
         self._acciones = acciones
 
     def _llamar(self, nombre: str, *argumentos) -> None:
@@ -596,9 +639,6 @@ class ReplayView(PanelView):
         if self._dialogo is not None and self._dialogo.esta_viva():
             self._dialogo.destroy()
         self._dialogo = None
-
-    def mostrar_resultado(self, r: ResultadoReplay) -> None:
-        self._dialogo = ResultadoDialog(self, r)
 
     def _abrir_proteccion(self) -> None:
         v = self._posicion

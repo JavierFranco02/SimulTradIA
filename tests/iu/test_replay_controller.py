@@ -15,6 +15,7 @@ from simultradia.services.replay_service import ResultadoAvance
 from tests.fakes import EjecutorDiferido, ServicioGenerico, VistaPanelFalsa, en_el_acto
 
 _HILO = "simultradia.iu.base.panel_controller.ejecutar_en_hilo"
+_RESULTADO = SimpleNamespace(sesion=SimpleNamespace(id_sesion=1))      # lo que entrega terminar()
 
 
 class _VistaReplay(VistaPanelFalsa):
@@ -41,8 +42,8 @@ class _VistaReplay(VistaPanelFalsa):
     def mostrar_errores_dialogo(self, errores): self.eventos.append(("errores_dialogo", dict(errores)))
     def limpiar_errores_dialogo(self): self.eventos.append(("limpiar_errores_dialogo", ()))
     def cerrar_dialogo(self): self.eventos.append(("cerrar_dialogo", ()))
-    def mostrar_resultado(self, resultado): self.eventos.append(("resultado", resultado))
-    def mostrar_historial(self, sesiones): self.eventos.append(("historial", list(sesiones or [])))
+    def mostrar_detalle(self, resultado): self.eventos.append(("detalle", resultado))
+    def mostrar_historial(self, sesiones, elegir=None): self.eventos.append(("historial", (list(sesiones or []), elegir)))
     def establecer_cantidad(self, cantidad): self.eventos.append(("cantidad", cantidad))
     def mostrar_estimacion(self, estimacion): self.eventos.append(("estimacion", estimacion))
     def mostrar_error_estimacion(self, texto): self.eventos.append(("error_estimacion", texto))
@@ -79,15 +80,24 @@ class PruebasReplayController(unittest.TestCase):
 
     def test_sin_sesion_muestra_el_historial(self):
         self.armar(obtener_estado=None, listar_opciones=[], listar_historial=["S1", "S2"]).cargar()
-        self.assertEqual(self.vista.ultimo("historial"), ["S1", "S2"])
+        self.assertEqual(self.vista.ultimo("historial"), (["S1", "S2"], None))
 
-    def test_ver_una_sesion_del_historial_abre_su_resultado(self):
+    def test_elegir_una_sesion_muestra_su_resultado_al_lado(self):
         controlador = self.armar(obtener_estado=None, listar_opciones=[], detalle="RESULTADO")
-        controlador.ver_sesion("7")
+        controlador.elegir_sesion("7")
         self.assertIn(("detalle", self.session.usuario, 7), self.servicio.llamadas)
-        self.assertEqual(self.vista.ultimo("resultado"), "RESULTADO")
-        controlador.ver_sesion("")                                      # sin fila elegida no hace nada
-        self.assertEqual(self.vista.nombres().count("resultado"), 1)
+        self.assertEqual(self.vista.ultimo("detalle"), "RESULTADO")
+        controlador.elegir_sesion(None)                                 # sin fila elegida el panel se vacía
+        self.assertIsNone(self.vista.ultimo("detalle"))
+
+    def test_un_detalle_que_llega_tarde_se_descarta(self):
+        diferido = EjecutorDiferido()
+        with mock.patch(_HILO, diferido):
+            controlador = self.armar(obtener_estado=None, detalle="RESULTADO")
+            controlador.elegir_sesion("7")
+            controlador.elegir_sesion("8")
+            diferido.terminar_todo()
+        self.assertEqual([e for e in self.vista.eventos if e[0] == "detalle"], [("detalle", "RESULTADO")])
 
     def test_eliminar_pide_confirmacion_y_refresca_el_historial(self):
         controlador = self.armar(vista=_VistaReplay(), obtener_estado=None, listar_historial=[])
@@ -98,6 +108,16 @@ class PruebasReplayController(unittest.TestCase):
         controlador.eliminar_sesion("7")
         self.assertIn(("eliminar_sesion", self.session.usuario, 7), self.servicio.llamadas)
         self.assertIn("historial", self.vista.nombres())
+
+    def test_al_terminar_vuelve_al_historial_con_la_sesion_terminada_elegida(self):
+        resultado = SimpleNamespace(sesion=SimpleNamespace(id_sesion=9))
+        c = self.armar(obtener_estado=_estado(), terminar=resultado, listar_historial=["S9"])
+        c.cargar()
+        self.servicio._respuestas["obtener_estado"] = None          # ya no hay sesión en curso
+        c.terminar()
+        self.assertEqual(self.vista.ultimo("historial"), (["S9"], "9"))
+        c._pedir_estado()                                           # otra recarga: ya no fuerza ninguna elegida
+        self.assertEqual(self.vista.ultimo("historial"), (["S9"], None))
 
     def test_cargar_con_sesion_muestra_el_estado(self):
         estado = _estado()
@@ -255,17 +275,17 @@ class PruebasReplayController(unittest.TestCase):
 
     # ------------------------------------------------------------------ terminar
     def test_terminar_pide_confirmacion_pausa_y_muestra_el_resultado(self):
-        c = self.armar(obtener_estado=_estado(), terminar="RESULTADO", avanzar=ResultadoAvance(1))
+        c = self.armar(obtener_estado=_estado(), terminar=_RESULTADO, avanzar=ResultadoAvance(1))
         c.cargar()
         c.alternar_reproduccion()
         c.terminar()
-        self.assertEqual(self.vista.ultimo("resultado"), "RESULTADO")
+        self.assertIn(("terminar", self.session.usuario), self.servicio.llamadas)
         self.assertIn(("reproduciendo", False), self.vista.eventos)
 
     def test_terminar_cancelado_no_hace_nada(self):
         vista = _VistaReplay()
         vista._confirma = False
-        c = self.armar(vista, obtener_estado=_estado(), terminar="RESULTADO")
+        c = self.armar(vista, obtener_estado=_estado(), terminar=_RESULTADO)
         c.cargar()
         c.terminar()
         self.assertNotIn("terminar", [l[0] for l in self.servicio.llamadas])
