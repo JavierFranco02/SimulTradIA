@@ -60,7 +60,8 @@ class CuentaRepoReplay(CuentaRepoFalso):
 
 
 class PosicionRepoReplay(PosicionRepoFalso):
-    def listar_operaciones_cerradas(self, conn, id_cuenta): return [o for o in self.cerradas if o.id_cuenta == id_cuenta]
+    def listar_operaciones_cerradas(self, conn, id_cuenta):       # como el real: la más nueva primero
+        return sorted((o for o in self.cerradas if o.id_cuenta == id_cuenta), key=lambda o: o.cerrada_en, reverse=True)
 
     def eliminar_de_cuenta(self, conn, id_cuenta):
         for clave in [k for k, p in self.posiciones.items() if p.id_cuenta == id_cuenta]:
@@ -384,6 +385,22 @@ class PruebasHistorial(_Base):
         self.assertEqual((d.buscar_y_mantener_pct, d.caida_maxima_pct, d.operaciones.total),
                          (r.buscar_y_mantener_pct, r.caida_maxima_pct, r.operaciones.total))
         self.assertEqual(len(d.puntos), len(d.caidas))
+
+    def test_el_resultado_trae_cada_operacion_de_la_mas_vieja_a_la_mas_nueva(self):
+        velas = [_plana(0, "100"), _plana(1, "110"), _plana(2, "120"), _plana(3, "90"), _plana(4, "90")]
+        servicio, sesion = self.abrir(velas)
+        servicio.enviar(ANA, _s(COMPRA, "10"))
+        servicio.avanzar(ANA, 1)
+        servicio.enviar(ANA, _s(VENTA, "10"))           # primera operación: a 110
+        servicio.enviar(ANA, _s(COMPRA, "5"))
+        servicio.avanzar(ANA, 2)
+        r = servicio.terminar(ANA)                      # la segunda se cierra al terminar, a 90
+        self.assertEqual(len(r.lista_operaciones), 2)
+        primera, segunda = r.lista_operaciones
+        self.assertLess(primera.cerrada_en, segunda.cerrada_en)
+        self.assertGreater(primera.ganancia_realizada, 0)
+        self.assertLess(segunda.ganancia_realizada, 0)
+        self.assertEqual(len(servicio.detalle(ANA, sesion.id_sesion).lista_operaciones), 2)
 
     def test_no_se_pide_el_detalle_de_una_sesion_en_curso(self):
         servicio, sesion = self.abrir([_plana(i) for i in range(5)])

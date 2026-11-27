@@ -30,6 +30,7 @@ from simultradia.core.exceptions import DatosInvalidos, ErrorOperacionInvalida
 from simultradia.domain.entities.activo_entity import Activo
 from simultradia.domain.entities.cotizacion_entity import ActivoCotizado, Cotizacion
 from simultradia.domain.entities.cuenta_simulada_entity import CuentaSimulada
+from simultradia.domain.entities.operacion_cerrada_entity import OperacionCerrada
 from simultradia.domain.entities.orden_entity import Orden
 from simultradia.domain.entities.sesion_replay_entity import ResumenSesion, SesionReplay
 from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
@@ -98,6 +99,7 @@ class ResultadoReplay:
     operaciones: EstadisticasOperaciones
     puntos: List[SnapshotPortafolio]
     caidas: List[float]
+    lista_operaciones: List[OperacionCerrada] = field(default_factory=list)    # de la más vieja a la más nueva
 
 
 class _CuentaDeSesion:
@@ -429,7 +431,7 @@ class ReplayService:
             patrimonio_final=patrimonio, ganancia=patrimonio - cuenta.capital_inicial,
             rentabilidad_pct=rentabilidad_pct(patrimonio, cuenta.capital_inicial), buscar_y_mantener_pct=mantener,
             caida_maxima_pct=caida, operaciones=estadisticas_operaciones(operaciones),
-            puntos=puntos, caidas=caidas(valores))
+            puntos=puntos, caidas=caidas(valores), lista_operaciones=list(reversed(operaciones)))
 
     @staticmethod
     def _resumen_de(r: ResultadoReplay) -> ResumenSesion:
