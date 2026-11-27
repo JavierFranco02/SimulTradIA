@@ -73,9 +73,14 @@ class PruebasReplayController(unittest.TestCase):
         return self.controlador
 
     # ------------------------------------------------------------------ cargar
-    def test_cargar_sin_sesion_ofrece_empezar_una(self):
+    def test_cargar_sin_sesion_muestra_el_historial_y_no_abre_la_ventana_de_nueva_sesion(self):
         self.armar(obtener_estado=None, listar_opciones=["OPCIONES"]).cargar()
-        self.assertEqual(self.vista.nombres(), ["sin_sesion", "historial", "nueva_sesion"])
+        self.assertEqual(self.vista.nombres(), ["sin_sesion", "historial"])
+
+    def test_la_ventana_de_nueva_sesion_se_abre_al_pulsar_el_boton(self):
+        controlador = self.armar(obtener_estado=None, listar_opciones=["OPCIONES"])
+        controlador.cargar()
+        controlador.nueva_sesion()
         self.assertEqual(self.vista.ultimo("nueva_sesion"), ["OPCIONES"])
 
     def test_sin_sesion_muestra_el_historial(self):

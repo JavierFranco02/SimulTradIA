@@ -1,8 +1,9 @@
 """Controlador de Replay: abre o reanuda la sesión, avanza las velas (a mano o reproduciendo) y lanza las órdenes.
 
-  - Al abrir pide el estado de la sesión en curso; si no hay ninguna, abre la ventana de «Nueva sesión» y pide el
-    historial de sesiones terminadas (que se ve en esa misma pantalla: al elegir una se ve su resultado a la derecha,
-    y se puede eliminar). Al terminar una sesión se vuelve a ese historial con la recién terminada elegida.
+  - Al abrir pide el estado de la sesión en curso. Si no hay ninguna, muestra el historial de sesiones terminadas
+    (al elegir una se ve su resultado a la derecha, y se puede eliminar); la ventana de «Nueva sesión» NO se abre
+    sola: la abre el usuario con el botón. Al terminar una sesión se vuelve a ese historial con la recién terminada
+    elegida.
   - «Reproducir» avanza solo, a la velocidad elegida: pide un avance, espera su respuesta y programa el siguiente
     (nunca hay dos avances a la vez). Se pausa sola al llegar al final y, si el usuario lo pidió, cuando una orden
     límite o un stop-loss / take-profit se ejecuta.
@@ -38,8 +39,8 @@ class ReplayController(PanelController):
             al_terminar=self.terminar, al_elegir_sesion=self.elegir_sesion, al_eliminar_sesion=self.eliminar_sesion)
 
     def cargar(self) -> None:
-        """Pide la sesión en curso; si no hay, ofrece empezar una."""
-        self._pedir_estado(primera=True)
+        """Pide la sesión en curso; si no hay, muestra el historial (empezar una es decisión del usuario)."""
+        self._pedir_estado()
 
     # ---------------------------------------------------------------- sesión
     def nueva_sesion(self) -> None:
@@ -241,14 +242,14 @@ class ReplayController(PanelController):
     def _resumen(self):
         return self._estado.operar.resumen if self._estado is not None else None
 
-    def _pedir_estado(self, primera: bool = False) -> None:
+    def _pedir_estado(self) -> None:
         self._solicitud += 1
         numero, actor = self._solicitud, self._session.usuario
         self._ejecutar(lambda: self._servicio.obtener_estado(actor),
-                       al_terminar=lambda estado: self._al_estado(numero, estado, primera),
+                       al_terminar=lambda estado: self._al_estado(numero, estado),
                        al_fallar=lambda error: self._avisar_una_vez("estado", error))
 
-    def _al_estado(self, numero: int, estado, primera: bool) -> None:
+    def _al_estado(self, numero: int, estado) -> None:
         if numero != self._solicitud:
             return
         self._recuperado("estado")
@@ -258,8 +259,6 @@ class ReplayController(PanelController):
             self._al_final = False
             self._vista.mostrar_sin_sesion()
             self._pedir_historial()
-            if primera:
-                self.nueva_sesion()
             return
         self._al_final = estado.al_final
         self._vista.mostrar_estado(estado)
