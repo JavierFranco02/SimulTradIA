@@ -12,7 +12,7 @@ acaba de terminar). Sin ninguna, una guía para empezar.
 """
 import tkinter as tk
 from datetime import timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from tkinter import messagebox
 from typing import Callable, Dict, List, Optional, Tuple
 
@@ -54,10 +54,11 @@ _COLUMNAS_HISTORIAL = (
     ("estado", "Estado", 90, "center"), ("nota", "Nota", 240, "w"),
 )
 _COLUMNAS_SESIONES = (
-    ("fecha", "Terminada", 110, "center"), ("activo", "Activo", 95, "w"), ("rango", "Rango repasado", 175, "center"),
-    ("rentabilidad", "Rentab.", 90, "e"), ("mantener", "vs. mantener", 110, "e"),
+    ("fecha", "Terminada", 120, "center"), ("activo", "Activo", 110, "w"), ("rango", "Rango repasado", 190, "center"),
+    ("rentabilidad", "Rentabilidad", 100, "e"), ("mantener", "Comprar y mantener", 140, "e"),
+    ("caida", "Caída máx.", 100, "e"), ("operaciones", "Operaciones", 100, "e"), ("acierto", "Acierto", 90, "e"),
 )
-_ANCHO_LISTA = 600
+_FILAS_LISTA = 5          # sesiones visibles a la vez en la lista (las demás se recorren con la rueda)
 _INTERVALO_TEXTO = {IntervaloVela.M15: "15 min", IntervaloVela.H1: "1 h", IntervaloVela.D1: "1 día"}
 _ANCHO_TICKET = 340
 _PROPORCION_GRAFICO = 0.66
@@ -84,10 +85,15 @@ def _fila_sesion(s: SesionReplay):
     terminada = fecha_hora(s.finalizada_en)                 # "26/11/2026 21:46" -> "26/11 21:46"
     r = s.resumen
     if r is None:
-        cifras, etiqueta = ("—", "—"), ""
+        cifras, etiqueta = ("—",) * 6, ""
     else:
         mantener = "—" if r.buscar_mantener_pct is None else porcentaje(r.buscar_mantener_pct, con_signo=True)
-        cifras = (porcentaje(r.rentabilidad_pct, con_signo=True), mantener)
+        acierto = "—"
+        if r.total_operaciones:
+            acierto = porcentaje((Decimal(r.operaciones_ganadoras) * 100 / r.total_operaciones).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP))
+        cifras = (porcentaje(r.rentabilidad_pct, con_signo=True), mantener, porcentaje(r.caida_maxima_pct),
+                  str(r.total_operaciones), acierto)
         etiqueta = "alza" if r.rentabilidad_pct > 0 else "baja" if r.rentabilidad_pct < 0 else ""
     return (str(s.id_sesion), ("%s %s" % (terminada[:5], terminada[-5:]), s.ticker, rango) + cifras, etiqueta)
 
@@ -109,8 +115,8 @@ class ReplayView(PanelView):
 
         # --- sin sesión: el historial (lista de sesiones terminadas + resultado de la elegida)
         self._ids_sesiones: List[str] = []
-        self._vacio = ttk.Frame(self, padding=Spacing.MD)
-        self._crear_historial(self._vacio)
+        self._vacio = ScrollFrame(self, padding=Spacing.MD)      # si la ventana es baja, la pantalla se recorre
+        self._crear_historial(self._vacio.cuerpo)
         self._vacio.pack(fill="both", expand=True)
 
         # --- con sesión
@@ -149,13 +155,13 @@ class ReplayView(PanelView):
         return marco, variable, entrada
 
     def _crear_historial(self, padre) -> None:
-        """Arriba el título y «Nueva sesión»; debajo, a la izquierda la lista de sesiones terminadas y a la derecha
-        el resultado de la elegida. Sin ninguna sesión terminada se ve una guía de tres pasos."""
+        """Arriba el título y «Nueva sesión»; debajo, la lista de sesiones terminadas y, bajo ella, el resultado de la
+        elegida, los dos a todo el ancho. Sin ninguna sesión terminada se ve una guía de tres pasos."""
         franja = ttk.Frame(padre)
         franja.pack(fill="x")
         textos = ttk.Frame(franja)
         textos.pack(side="left")
-        ttk.Label(textos, text="Replay", font=Fonts.TITLE).pack(anchor="w")
+        ttk.Label(textos, text="Replay", font=Fonts.HEADING).pack(anchor="w")
         ttk.Label(textos, font=Fonts.SUBTITLE, justify="left", wraplength=640,
                   text="Repasa un tramo del pasado vela a vela y opera como si fuera ahora, sin ver lo que viene."
                   ).pack(anchor="w")
@@ -163,28 +169,23 @@ class ReplayView(PanelView):
                      estilo=ButtonStyle.SUCCESS).pack(side="right", ipady=4, ipadx=10)
 
         self._cuerpo_historial = ttk.Frame(padre)
-        self._cuerpo_historial.columnconfigure(0, minsize=_ANCHO_LISTA)
-        self._cuerpo_historial.columnconfigure(1, weight=1)
-        self._cuerpo_historial.rowconfigure(0, weight=1)
-        lista = ttk.Frame(self._cuerpo_historial)
-        lista.grid(row=0, column=0, sticky="nsew", padx=(0, Spacing.LG))
-        encabezado = ttk.Frame(lista)
+        encabezado = ttk.Frame(self._cuerpo_historial)
         encabezado.pack(fill="x", pady=(0, Spacing.SM))
-        ttk.Label(encabezado, text="Sesiones anteriores", font=Fonts.HEADING).pack(side="left")
+        ttk.Label(encabezado, text="Sesiones anteriores", font=Fonts.VALUE).pack(side="left")
         self._cuenta_sesiones = ttk.Label(encabezado, text="", font=Fonts.SMALL)
         self._cuenta_sesiones.pack(side="right")
-        barra = ttk.Frame(lista)
-        barra.pack(side="bottom", fill="x", pady=(Spacing.SM, 0))
-        ActionButton(barra, "Eliminar", self._eliminar_elegida, estilo=ButtonStyle.DANGER_OUTLINE).pack(side="left")
-        self._tabla_sesiones = DataTable(lista, _COLUMNAS_SESIONES)
-        self._tabla_sesiones.pack(fill="both", expand=True)
+        self._tabla_sesiones = DataTable(self._cuerpo_historial, _COLUMNAS_SESIONES, alto=_FILAS_LISTA)
+        self._tabla_sesiones.pack(fill="x")
         self._tabla_sesiones.al_seleccionar(lambda iid: self._llamar("al_elegir_sesion", iid))
+        barra = ttk.Frame(self._cuerpo_historial)
+        barra.pack(fill="x", pady=(Spacing.SM, 0))
+        ActionButton(barra, "Eliminar", self._eliminar_elegida, estilo=ButtonStyle.DANGER_OUTLINE).pack(side="left")
         self._panel_resultado = ResultadoPanel(self._cuerpo_historial)
-        self._panel_resultado.grid(row=0, column=1, sticky="nsew")
+        self._panel_resultado.pack(fill="x", pady=(Spacing.LG, 0))
 
         self._estado_vacio = Card(padre, padding=Spacing.LG)
         c = self._estado_vacio.cuerpo
-        ttk.Label(c, text="Aún no terminaste ninguna sesión", font=Fonts.HEADING).pack(anchor="w")
+        ttk.Label(c, text="Aún no terminaste ninguna sesión", font=Fonts.VALUE).pack(anchor="w")
         ttk.Label(c, font=Fonts.SUBTITLE, text="Cuando termines una, aparecerá aquí con su resultado para que "
                                                 "puedas compararlas.").pack(anchor="w", pady=(0, Spacing.LG))
         pasos = ttk.Frame(c)
@@ -214,7 +215,7 @@ class ReplayView(PanelView):
             self._panel_resultado.mostrar(None)
             return
         self._estado_vacio.pack_forget()
-        self._cuerpo_historial.pack(fill="both", expand=True, pady=(Spacing.LG, 0))
+        self._cuerpo_historial.pack(fill="x", pady=(Spacing.LG, 0))
         anterior = self._tabla_sesiones.seleccionado()
         indice = self._ids_sesiones.index(anterior) if anterior in self._ids_sesiones else 0
         ids = [str(s.id_sesion) for s in sesiones]

@@ -6,17 +6,17 @@ from psycopg2.extras import execute_values
 
 from simultradia.domain.entities.sesion_replay_entity import EN_CURSO, FINALIZADA, ResumenSesion, SesionReplay
 from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
-from simultradia.domain.enums import IntervaloVela
+from simultradia.domain.enums import IntervaloVela, TipoActivo
 
 _SELECT = """SELECT s.id_sesion, s.id_usuario, s.id_cuenta, s.id_activo, s.intervalo::text AS intervalo,
                     s.fecha_inicio, s.fecha_fin, s.momento_actual, s.estado, s.creada_en, s.finalizada_en,
-                    a.ticker, a.nombre AS nombre_activo, a.moneda
+                    a.ticker, a.nombre AS nombre_activo, a.moneda, a.tipo::text AS tipo_activo
              FROM sesiones_replay s JOIN activos a ON a.id_activo = s.id_activo"""
 
 # Las columnas del resumen solo se piden al listar el historial: abrir o jugar una sesión no las necesita.
 _SELECT_RESUMEN = """SELECT s.id_sesion, s.id_usuario, s.id_cuenta, s.id_activo, s.intervalo::text AS intervalo,
                             s.fecha_inicio, s.fecha_fin, s.momento_actual, s.estado, s.creada_en, s.finalizada_en,
-                            a.ticker, a.nombre AS nombre_activo, a.moneda,
+                            a.ticker, a.nombre AS nombre_activo, a.moneda, a.tipo::text AS tipo_activo,
                             s.capital_inicial, s.patrimonio_final, s.rentabilidad_pct, s.buscar_mantener_pct,
                             s.caida_maxima_pct, s.total_operaciones, s.operaciones_ganadoras
                      FROM sesiones_replay s JOIN activos a ON a.id_activo = s.id_activo"""
@@ -119,4 +119,4 @@ class SesionReplayRepository:
             intervalo=IntervaloVela(f.intervalo), fecha_inicio=f.fecha_inicio, fecha_fin=f.fecha_fin,
             momento_actual=f.momento_actual, estado=f.estado, creada_en=f.creada_en,
             finalizada_en=f.finalizada_en, ticker=f.ticker, nombre_activo=f.nombre_activo,
-            moneda=f.moneda.strip(), resumen=resumen)
+            moneda=f.moneda.strip(), tipo_activo=TipoActivo(f.tipo_activo), resumen=resumen)

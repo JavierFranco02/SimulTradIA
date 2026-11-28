@@ -10,13 +10,16 @@ from typing import Optional
 
 import ttkbootstrap as ttk
 
+from simultradia.domain.enums import IntervaloVela
 from simultradia.iu.components import Card, DataTable, EquityChart, MetricGrid
-from simultradia.iu.formato import dinero, fecha_hora, porcentaje, precio, puntos, unidades
+from simultradia.iu.formato import (TIPO_SINGULAR, dia_y_hora, dinero, fecha_hora, porcentaje, precio, puntos,
+                                    rango_fechas, unidades)
 from simultradia.iu.styles import Colors, Fonts, Spacing
 from simultradia.services.replay_service import ResultadoReplay
 
 _ALTO_GRAFICO = 260
 _MENSAJE_SIN_CURVA = "Esta sesión terminó sin avanzar ninguna vela,\nasí que no hay curva que mostrar."
+_INTERVALO_TEXTO = {IntervaloVela.M15: "15 min", IntervaloVela.H1: "1 h", IntervaloVela.D1: "1 día"}
 _FILAS_OPERACIONES = 4
 _COLUMNAS_OPERACIONES = (
     ("abierta", "Abierta", 130, "center"), ("cerrada", "Cerrada", 130, "center"), ("cantidad", "Cantidad", 110, "e"),
@@ -52,13 +55,15 @@ class ResultadoPanel(ttk.Frame):
         cabecera.pack(fill="x")
         izquierda = ttk.Frame(cabecera)
         izquierda.pack(side="left")
-        self._titulo = ttk.Label(izquierda, text="", font=Fonts.HEADING)
-        self._titulo.pack(anchor="w")
-        self._subtitulo = ttk.Label(izquierda, text="", font=Fonts.SMALL)
-        self._subtitulo.pack(anchor="w")
+        self._ticker = ttk.Label(izquierda, text="", font=Fonts.HEADING)
+        self._ticker.pack(anchor="w")
+        self._nombre = ttk.Label(izquierda, text="", font=Fonts.SUBTITLE)          # "Dow Jones · Índice"
+        self._nombre.pack(anchor="w")
+        self._subtitulo = ttk.Label(izquierda, text="", font=Fonts.SMALL)          # velas │ período │ terminada
+        self._subtitulo.pack(anchor="w", pady=(2, 0))
         derecha = ttk.Frame(cabecera)
         derecha.pack(side="right")
-        self._rentabilidad = ttk.Label(derecha, text="", font=Fonts.TITLE)
+        self._rentabilidad = ttk.Label(derecha, text="", font=Fonts.HEADING)
         self._rentabilidad.pack(anchor="e")
         self._ganancia = ttk.Label(derecha, text="", font=Fonts.SMALL)
         self._ganancia.pack(anchor="e")
@@ -87,10 +92,15 @@ class ResultadoPanel(ttk.Frame):
         self._tarjeta.pack(fill="both", expand=True)
         s, e = r.sesion, r.operaciones
         ultimo_dia = s.fecha_fin - timedelta(microseconds=1)
-        self._titulo.configure(text="%s · %s · velas de %s" % (s.ticker, s.nombre_activo, s.intervalo.value))
-        terminada = "" if s.finalizada_en is None else " · terminada el %s" % fecha_hora(s.finalizada_en)
-        self._subtitulo.configure(text="Del %s al %s%s" % (
-            s.fecha_inicio.strftime("%d/%m/%Y"), ultimo_dia.strftime("%d/%m/%Y"), terminada))
+        dias = (s.fecha_fin - s.fecha_inicio).days
+        self._ticker.configure(text=s.ticker)
+        tipo = TIPO_SINGULAR.get(s.tipo_activo)
+        self._nombre.configure(text=" · ".join(t for t in (s.nombre_activo, tipo) if t))
+        datos = ["Velas de %s" % _INTERVALO_TEXTO.get(s.intervalo, s.intervalo.value),
+                 "%s (%d día%s)" % (rango_fechas(s.fecha_inicio, ultimo_dia), dias, "" if dias == 1 else "s")]
+        if s.finalizada_en is not None:
+            datos.append("Terminada el %s" % dia_y_hora(s.finalizada_en))
+        self._subtitulo.configure(text="  │  ".join(datos))
         color = _color(r.rentabilidad_pct)
         self._rentabilidad.configure(text=porcentaje(r.rentabilidad_pct, con_signo=True),
                                      **({"bootstyle": color} if color else {"style": "TLabel"}))

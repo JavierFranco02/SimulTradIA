@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Optional
 
-from simultradia.domain.enums import IntervaloVela
+from simultradia.domain.enums import IntervaloVela, TipoActivo
 
 EN_CURSO = "en_curso"
 FINALIZADA = "finalizada"
@@ -35,7 +35,8 @@ class SesionReplay:
     id_sesion: Optional[int] = None
     creada_en: Optional[datetime] = None
     finalizada_en: Optional[datetime] = None
-    ticker: Optional[str] = None      # estos tres solo vienen al leer la sesión
+    ticker: Optional[str] = None      # estos cuatro solo vienen al leer la sesión
     nombre_activo: Optional[str] = None
     moneda: Optional[str] = None
+    tipo_activo: Optional[TipoActivo] = None
     resumen: Optional[ResumenSesion] = None      # solo en las sesiones terminadas (y no en las muy antiguas)
