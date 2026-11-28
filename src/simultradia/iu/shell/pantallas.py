@@ -14,6 +14,7 @@ _MENU = (
     ("operar", "Operar", False),
     ("portafolio", "Portafolio", False),
     ("backtesting", "Backtesting", False),
+    ("replay", "Replay", False),
     ("admin_usuarios", "Usuarios", True),
     ("admin_activos", "Activos", True),
     ("admin_ingesta", "Ingesta de datos", True),
