@@ -17,6 +17,7 @@ from simultradia.clients.yahoo_client import YahooCliente
 from simultradia.core.settings import PROJECT_ROOT
 from simultradia.ia.almacen import AlmacenModelos
 from simultradia.repositories.activo_repository import ActivoRepository
+from simultradia.repositories.backtesting_repository import BacktestingRepository
 from simultradia.repositories.cuenta_repository import CuentaRepository
 from simultradia.repositories.fuente_repository import FuenteRepository
 from simultradia.repositories.modelo_ia_repository import ModeloIARepository
@@ -28,6 +29,7 @@ from simultradia.repositories.sesion_replay_repository import SesionReplayReposi
 from simultradia.repositories.snapshot_repository import SnapshotRepository
 from simultradia.repositories.usuario_repository import UsuarioRepository
 from simultradia.services.activo_admin_service import ActivoAdminService
+from simultradia.services.backtesting_service import BacktestingService
 from simultradia.services.fuente_admin_service import FuenteAdminService
 from simultradia.services.grafico_service import GraficoService
 from simultradia.services.ingesta_service import IngestaService
@@ -55,6 +57,7 @@ class Servicios:
     modelo_volatilidad: ModeloVolatilidadService
     portafolio: PortafolioService
     replay: ReplayService
+    backtesting: BacktestingService
 
 
 def crear_servicios(db) -> Servicios:
@@ -77,4 +80,5 @@ def crear_servicios(db) -> Servicios:
         modelo_volatilidad=ModeloVolatilidadService(db, activos, precios, modelos, almacen),
         replay=ReplayService(db, cuentas, posiciones, OrdenRepository(), activos, precios,
                              SesionReplayRepository(), grafico, clientes),
+        backtesting=BacktestingService(db, activos, precios, BacktestingRepository()),
     )

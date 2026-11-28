@@ -20,12 +20,13 @@ from simultradia.iu.styles import Palette
 
 
 class BacktestChart(ttk.Frame):
-    def __init__(self, parent):
+    def __init__(self, parent, alto: int = 360):
+        """`alto`: el alto con que arranca (el ancho lo decide el contenedor)."""
         super().__init__(parent)
         self._figura = Figure(facecolor=Palette.FONDO)
         self._lienzo = FigureCanvasTkAgg(self._figura, master=self)
         widget = self._lienzo.get_tk_widget()
-        widget.configure(background=Palette.FONDO, highlightthickness=0)
+        widget.configure(background=Palette.FONDO, highlightthickness=0, width=300, height=alto)
         widget.pack(fill="both", expand=True)
 
         self._resultado: Optional[ResultadoBacktest] = None

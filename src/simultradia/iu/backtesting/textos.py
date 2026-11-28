@@ -18,6 +18,29 @@ _MOTIVO = {MotivoSalida.SENAL: "Señal", MotivoSalida.STOP_LOSS: "Stop-loss",
            MotivoSalida.TAKE_PROFIT: "Take-profit", MotivoSalida.FIN_DEL_PERIODO: "Fin del periodo"}
 
 
+# Lo que explica la ventana «Agregar condición» (una frase por clave de SERIES y de OPERADORES)
+DESCRIPCION_SERIE = {
+    "cierre": "El precio al cierre de cada vela diaria.",
+    "sma_20": "Promedio del precio de los últimos 20 días. Suaviza el gráfico y muestra la tendencia.",
+    "sma_50": "Promedio del precio de los últimos 50 días: una tendencia más lenta que la de 20.",
+    "ema_20": "Promedio de 20 días que da más peso a los días recientes: reacciona más rápido que la SMA.",
+    "ema_50": "Promedio de 50 días que da más peso a los días recientes.",
+    "rsi_14": "Mide qué tan rápido subió o bajó el precio, de 0 a 100. Menos de 30 suele indicar que cayó mucho; "
+              "más de 70, que subió mucho.",
+    "macd": "Diferencia entre dos promedios del precio (12 y 26 días): indica el impulso. Arriba de 0, el impulso es alcista.",
+    "macd_senal": "Promedio de 9 días del MACD. Cuando el MACD la cruza, el impulso suele estar cambiando.",
+    "bb_superior": "Banda de arriba de Bollinger: el promedio de 20 días más 2 desviaciones. El precio rara vez la supera.",
+    "bb_media": "Línea del medio de Bollinger: el promedio de 20 días.",
+    "bb_inferior": "Banda de abajo de Bollinger: el promedio de 20 días menos 2 desviaciones. El precio rara vez cae bajo ella.",
+}
+DESCRIPCION_OPERADOR = {
+    "mayor_que": "Se cumple todos los días en que el valor está por encima.",
+    "menor_que": "Se cumple todos los días en que el valor está por debajo.",
+    "cruza_arriba": "Se cumple solo el día en que el valor pasa de estar por debajo a estar por encima.",
+    "cruza_abajo": "Se cumple solo el día en que el valor pasa de estar por encima a estar por debajo.",
+}
+
+
 def numero(valor) -> str:
     """30.0 -> «30»; 70.5 -> «70,5»; Decimal('0.10') -> «0,1»."""
     return "{:f}".format(Decimal(str(valor)).normalize()).replace(".", ",")
@@ -47,9 +70,14 @@ def reglas_a_texto(r: ReglasEstrategia) -> SolicitudReglas:
         tamano=numero(r.tamano_pct))
 
 
+def texto_condicion(c: SolicitudCondicion) -> str:
+    """«RSI 14 es menor que 30», tal como se lee en la tabla de condiciones y en el resumen."""
+    return "%s %s %s" % (SERIES[c.izquierda].texto if c.izquierda in SERIES else "…",
+                         OPERADORES.get(c.operador, "…"), c.derecha.strip() or "…")
+
+
 def _unir(modo: str, condiciones: Tuple[SolicitudCondicion, ...]) -> str:
-    frases = ["%s %s %s" % (SERIES[c.izquierda].texto if c.izquierda in SERIES else "…",
-                            OPERADORES.get(c.operador, "…"), c.derecha.strip() or "…") for c in condiciones]
+    frases = [texto_condicion(c) for c in condiciones]
     return (" y ".join(frases)) if modo == "todas" else (" o ".join(frases))
 
 
@@ -68,8 +96,7 @@ def describir_estrategia(ticker: Optional[str], sr: SolicitudReglas) -> str:
     if sr.take_profit.strip():
         salidas.append("si sube %s %% desde la entrada" % sr.take_profit.strip())
     venta = ("Vende %s." % ", o ".join(salidas)) if salidas else "No vende: mantiene hasta el final del periodo."
-    return "%s %s Invierte el %s %% del capital en cada compra. La señal se mira al cierre de la vela y la orden se " \
-           "ejecuta en la apertura de la siguiente." % (compra, venta, sr.tamano.strip() or "…")
+    return "%s %s Invierte el %s %% del capital en cada compra." % (compra, venta, sr.tamano.strip() or "…")
 
 
 def describir_reglas(r: ReglasEstrategia, ticker: Optional[str] = None) -> str:
@@ -104,8 +131,9 @@ def veredicto(r: ResultadoBacktest) -> Tuple[str, str, str]:
             len(r.operaciones), "operación" if len(r.operaciones) == 1 else "operaciones"))
     if empato:
         return "Dio lo mismo que comprar y mantener.", "aviso", detalle
-    return ("Le ganó a comprar y mantener." if gano else "Perdió contra comprar y mantener.",
-            "bien" if gano else "mal", detalle)
+    # Rojo solo si la estrategia perdió dinero; si ganó pero menos que comprar y mantener, es un aviso (no una pérdida).
+    tono = ("bien" if r.rentabilidad_pct >= 0 else "aviso") if gano else ("aviso" if r.rentabilidad_pct >= 0 else "mal")
+    return "Le ganó a comprar y mantener." if gano else "Perdió contra comprar y mantener.", tono, detalle
 
 
 def moneda_dinero(valor: Decimal, r: ResultadoBacktest, con_signo: bool = False) -> str:
