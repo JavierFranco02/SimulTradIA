@@ -11,6 +11,7 @@ from simultradia.iu.inicio import pantallas as inicio
 from simultradia.iu.mercado import pantallas as mercado
 from simultradia.iu.operar import pantallas as operar
 from simultradia.iu.portafolio import pantallas as portafolio
+from simultradia.iu.replay import pantallas as replay
 from simultradia.iu.shell import pantallas as shell
 
 
@@ -22,5 +23,6 @@ def registrar_pantallas(navegador) -> None:
     ia.registrar(navegador)
     operar.registrar(navegador)
     portafolio.registrar(navegador)
+    replay.registrar(navegador)
     backtesting.registrar(navegador)
     admin.registrar(navegador)

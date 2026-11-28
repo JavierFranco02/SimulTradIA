@@ -54,6 +54,10 @@ class GraficoService:
                                abrir_nuevas=tipo == TipoActivo.CRIPTO)
         return self._con_indicadores(velas)
 
+    def con_velas(self, velas: List[Vela]) -> DatosGrafico:
+        """Los indicadores de una lista de velas ya leída (Replay arma así su gráfico, con las velas reveladas)."""
+        return self._con_indicadores(velas)
+
     @staticmethod
     def _con_indicadores(velas: List[Vela]) -> DatosGrafico:
         cierres = [float(v.cierre) for v in velas]   # float solo para dibujar, nunca para dinero

@@ -45,8 +45,11 @@ class OrdenRepository:
                                   " ORDER BY o.creada_en DESC, o.id_orden DESC", (id_cuenta,))
 
     def listar_pendientes_todas(self, conn) -> List[Orden]:
-        """De TODAS las cuentas (lo que revisa el worker)."""
-        return self._listar(conn, " WHERE o.estado = 'pendiente' ORDER BY o.id_orden", ())
+        """De TODAS las cuentas reales (lo que revisa el worker). Las de Replay las evalúa el propio Replay,
+        con las velas de su rango pasado: aquí el precio es el de hoy y no tendría sentido."""
+        return self._listar(
+            conn, " JOIN cuentas_simuladas c ON c.id_cuenta = o.id_cuenta"
+                  " WHERE o.estado = 'pendiente' AND NOT c.es_replay ORDER BY o.id_orden", ())
 
     def marcar_ejecutada(self, conn, id_orden: int, precio: Decimal, comision: Decimal, ahora: datetime) -> None:
         with conn.cursor() as cur:
@@ -92,3 +95,8 @@ class OrdenRepository:
             stop_loss=f.stop_loss, take_profit=f.take_profit, comision_total=f.comision_total,
             motivo_rechazo=f.motivo_rechazo, creada_en=f.creada_en, ejecutada_en=f.ejecutada_en,
             cancelada_en=f.cancelada_en)
+
+    def eliminar_de_cuenta(self, conn, id_cuenta: int) -> None:
+        """Borra TODAS las órdenes de la cuenta y, con ellas, sus ejecuciones (cascada). Replay lo usa al terminar."""
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM ordenes WHERE id_cuenta = %s", (id_cuenta,))

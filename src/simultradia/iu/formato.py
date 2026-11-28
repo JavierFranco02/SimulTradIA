@@ -52,6 +52,11 @@ def porcentaje(valor: Decimal, con_signo: bool = False) -> str:
     return _signo(valor, con_signo) + _numero(valor) + _ESPACIO + "%"
 
 
+def puntos(valor: Decimal, con_signo: bool = False) -> str:
+    """Diferencia entre dos porcentajes: +2,22 pts."""
+    return _signo(valor, con_signo) + _numero(valor) + _ESPACIO + "pts"
+
+
 def compacto(valor: Decimal) -> str:
     """Números grandes abreviados: 1 250 000 -> "1,25 M" (K = miles, M = millones, B = miles de millones)."""
     for limite, sufijo in ((Decimal(10) ** 9, "B"), (Decimal(10) ** 6, "M"), (Decimal(10) ** 3, "K")):
@@ -78,3 +83,22 @@ def hace(momento: Optional[datetime], ahora: Optional[datetime] = None) -> str:
 def fecha_hora(momento: Optional[datetime]) -> str:
     """Fecha y hora en la zona horaria del equipo."""
     return "—" if momento is None else momento.astimezone().strftime("%d/%m/%Y %H:%M")
+
+
+_MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
+
+
+def rango_fechas(inicio: datetime, fin: datetime) -> str:
+    """"25 oct – 25 nov 2026" (con el año en cada extremo solo si cambia): los dos extremos incluidos."""
+    if inicio.year == fin.year:
+        return "%d %s – %d %s %d" % (inicio.day, _MESES[inicio.month - 1], fin.day, _MESES[fin.month - 1], fin.year)
+    return "%d %s %d – %d %s %d" % (inicio.day, _MESES[inicio.month - 1], inicio.year,
+                                    fin.day, _MESES[fin.month - 1], fin.year)
+
+
+def dia_y_hora(momento: Optional[datetime]) -> str:
+    """"26 nov, 21:46" en la zona horaria del equipo."""
+    if momento is None:
+        return "—"
+    local = momento.astimezone()
+    return "%d %s, %s" % (local.day, _MESES[local.month - 1], local.strftime("%H:%M"))

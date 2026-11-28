@@ -151,6 +151,23 @@ class RepoPrecioFalso:
     def buscar_velas(self, conn, id_activo, intervalo, limite):
         return self.velas.get((id_activo, intervalo), [])[-limite:]
 
+    def reemplazar_velas_en_rango(self, conn, id_activo, intervalo, velas):
+        if not velas:
+            return
+        desde, hasta = min(v.momento for v in velas), max(v.momento for v in velas)
+        fuera = [v for v in self.velas.get((id_activo, intervalo), []) if not desde <= v.momento <= hasta]
+        self.velas[(id_activo, intervalo)] = sorted(fuera + list(velas), key=lambda v: v.momento)
+
+    def buscar_velas_hasta(self, conn, id_activo, intervalo, hasta, limite):
+        return [v for v in self.velas.get((id_activo, intervalo), []) if v.momento <= hasta][-limite:]
+
+    def buscar_velas_despues(self, conn, id_activo, intervalo, despues_de, antes_de, limite):
+        return [v for v in self.velas.get((id_activo, intervalo), [])
+                if despues_de < v.momento < antes_de][:limite]
+
+    def contar_velas_entre(self, conn, id_activo, intervalo, desde, hasta):
+        return len([v for v in self.velas.get((id_activo, intervalo), []) if desde <= v.momento <= hasta])
+
     def contar_velas_por_intervalo(self, conn):
         total = {}
         for (_id, intervalo), velas in self.velas.items():
@@ -285,11 +302,12 @@ class ClienteMercadoFalso:
         self.pedidos_cotizaciones.append(list(tickers))
         return {t: c for t, c in self.cotizaciones.items() if t in tickers}
 
-    def obtener_velas(self, ticker, intervalo, desde):
+    def obtener_velas(self, ticker, intervalo, desde, hasta=None):
         if self.error:
             raise self.error
         self.pedidos_velas.append((ticker, intervalo, desde))
-        return [v for v in self.velas.get((ticker, intervalo), []) if v.momento >= desde]
+        return [v for v in self.velas.get((ticker, intervalo), [])
+                if v.momento >= desde and (hasta is None or v.momento < hasta)]
 
 
 class ServicioGenerico:

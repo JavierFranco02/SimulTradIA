@@ -8,7 +8,7 @@ ajusta a lo que se ve (mínimo y máximo del rango elegido, con un margen), como
 empieza en 0. La línea punteada del capital inicial se dibuja SOLO si cae dentro de esa escala (si no, estiraría el eje
 y aplastaría la curva). Debajo, cuánto está por debajo de su máximo. Comparten el eje horizontal.
 
-Eje horizontal (con sus etiquetas bajo CADA panel): es TIEMPO REAL (no una posición por foto). Las marcas caen en horas o días "redondos" de la zona
+Eje horizontal (las etiquetas salen solo bajo el panel de abajo; el de arriba conserva las marcas y la grilla): es TIEMPO REAL (no una posición por foto). Las marcas caen en horas o días "redondos" de la zona
 horaria del equipo: si están a menos de un día una de otra, cada marca lleva la HORA ("16:30") y, cuando cambia el
 día, también la fecha ("19 oct"); si están a un día o más, lleva la fecha (con el año cuando cambia).
 """
@@ -23,7 +23,7 @@ from simultradia.iu.components.candle_render import _MESES, _estilizar, _rotular
 from simultradia.iu.formato import dinero, porcentaje, unidades
 from simultradia.iu.styles import Palette
 
-_ALTURA = (6, 2)        # altura relativa del panel de arriba y del de caída
+_ALTURA = (6, 2.4)        # altura relativa del panel de arriba y del de caída
 _MARCAS_EJE_X = 8       # cuántas marcas (como máximo) lleva el eje horizontal
 _PASOS_HORAS = (1, 2, 3, 6, 12, 24, 48, 96, 168, 336, 720, 1440, 2160, 4320, 8760)   # de 1 hora a 1 año
 
@@ -124,12 +124,13 @@ def dibujar_curva(figura, puntos: Sequence[SnapshotPortafolio], caidas: Sequence
     base = float(capital_inicial)
     color = Palette.ALZA if ys[-1] >= base else Palette.BAJA
 
-    cuadricula = figura.add_gridspec(2, 1, height_ratios=list(_ALTURA), hspace=0.35,
-                                     left=0.03, right=0.92, top=0.98, bottom=0.11)
+    cuadricula = figura.add_gridspec(2, 1, height_ratios=list(_ALTURA), hspace=0.08,
+                                     left=0.03, right=0.92, top=0.98, bottom=0.13)
     arriba = figura.add_subplot(cuadricula[0, 0])
     abajo = figura.add_subplot(cuadricula[1, 0], sharex=arriba)
     for ejes in (arriba, abajo):
         _estilizar(ejes)
+    arriba.tick_params(labelbottom=False)      # las fechas van solo bajo el panel de abajo
 
     # ---- patrimonio: la escala se ajusta a lo que se ve; el capital inicial solo si cabe en ella ----
     minimo, maximo = min(ys), max(ys)
@@ -160,7 +161,7 @@ def dibujar_curva(figura, puntos: Sequence[SnapshotPortafolio], caidas: Sequence
     abajo.yaxis.set_major_formatter(FuncFormatter(_porcentaje_eje))
     _rotular(abajo, "Caída desde el máximo")
 
-    # ---- eje horizontal (compartido: sus etiquetas salen bajo la curva y bajo la caída): hora o fecha de cada marca ----
+    # ---- eje horizontal (compartido: las etiquetas salen solo bajo la caída): hora o fecha de cada marca ----
     marcas = marcas_eje_x(vistos[0].momento, vistos[-1].momento)
     abajo.set_xticks([m.timestamp() for m in marcas])
     abajo.set_xticklabels(etiquetas_eje_x(marcas))

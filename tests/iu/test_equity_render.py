@@ -58,12 +58,12 @@ class PruebasDibujo(unittest.TestCase):
         self.assertTrue(len(textos) >= 4)
         self.assertTrue(all(re.match(r"^\d\d:\d\d", t) for t in textos))
 
-    def test_las_etiquetas_del_eje_horizontal_salen_bajo_la_curva_y_bajo_la_caida(self):
+    def test_las_etiquetas_del_eje_horizontal_salen_solo_bajo_la_caida(self):
         figura, _ = _dibujar(_puntos(30))
-        for ejes in figura.axes:
-            self.assertTrue(ejes.xaxis.get_tick_params(which="major")["labelbottom"])
-        self.assertEqual([t.get_text() for t in figura.axes[0].get_xticklabels()],
-                         [t.get_text() for t in figura.axes[1].get_xticklabels()])
+        arriba, abajo = figura.axes
+        self.assertFalse(arriba.xaxis.get_tick_params(which="major")["labelbottom"])
+        self.assertTrue(abajo.xaxis.get_tick_params(which="major")["labelbottom"])
+        self.assertTrue(len(arriba.get_xticks()) >= 4)      # las marcas (y la grilla) siguen arriba
 
     def test_el_eje_horizontal_lleva_fechas_con_historiales_largos(self):
         figura, _ = _dibujar(_puntos(60, paso=timedelta(days=1)))
