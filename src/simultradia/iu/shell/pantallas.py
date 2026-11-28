@@ -13,13 +13,14 @@ _MENU = (
     ("ia", "Predicciones IA", False),
     ("operar", "Operar", False),
     ("portafolio", "Portafolio", False),
+    ("backtesting", "Backtesting", False),
     ("admin_usuarios", "Usuarios", True),
     ("admin_activos", "Activos", True),
     ("admin_ingesta", "Ingesta de datos", True),
     ("admin_modelos_ia", "Modelos de IA", True),
 )
 # Secciones que el administrador no ve: él gestiona, no opera (no tiene cuenta simulada).
-_SOLO_USUARIOS = ("operar", "portafolio")
+_SOLO_USUARIOS = ("operar", "portafolio", "backtesting")
 
 
 def _home(padre, nav):
