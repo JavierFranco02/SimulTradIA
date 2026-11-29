@@ -1,5 +1,7 @@
 # contexto/admin_auth: autenticación y administración
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 ## Login, registro y sesión
 - Servicios de usuario en `UsuarioService` (`autenticar`, `registrar`, `crear_administrador`, `cambiar_password_temporal`). Validaciones por campo (`_error_nombre/_email/_password/_confirmacion`) combinadas por caso de uso; `lanzar_si_hay_errores` (`services/validacion.py`) avisa de TODOS a la vez (`UsuarioService` conserva copia propia; unificar al renombrar a `AuthService`, aplazado al final).
 - Login valida formato del email, no el largo de la contraseña. Seguridad: email inexistente → `gastar_tiempo_de_verificacion`; cuenta desactivada se avisa DESPUÉS de comprobar la contraseña. Contraseñas con argon2.
@@ -18,5 +20,5 @@ No hay correo ni preguntas secretas. `UsuarioAdminService.restablecer_password`:
 - Pantallas admin con ventana emergente: la vista conserva la interfaz hacia el controlador y reenvía errores por campo; avisos se abren sobre la ventana emergente si hay una (`_padre_aviso()`).
 - Menú «Administración»: Usuarios, Activos, Ingesta de datos, Modelos de IA.
 
-## Decisiones menores
-Servicios por tema (no por rol); se separa en dos archivos solo cuando hay parte de usuario y parte de admin. Credenciales de BD en `.env` (aceptado para proyecto académico). Migraciones descartadas: la BD se ajusta con scripts SQL sueltos.
+## Decisiones
+Servicios por tema (no por rol); se separa en dos archivos solo cuando hay parte de usuario y parte de admin. Migraciones descartadas: la BD se ajusta con scripts SQL sueltos.

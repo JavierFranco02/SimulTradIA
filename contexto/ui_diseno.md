@@ -1,5 +1,7 @@
 # contexto/ui_diseno: reglas de interfaz (leer antes de tocar cualquier pantalla)
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 ## Principios
 1. **Mostrar solo lo que aplica**: lo que no se usa se OCULTA (`pack_forget`, `grid_remove`), no se deshabilita.
 2. **Un componente, un solo aspecto**: si dos pantallas muestran lo mismo usan el mismo componente; el tamaño lo decide el contenedor (sin modo compacto).
@@ -37,3 +39,13 @@ Decisión: el menú lateral del shell se queda como está (si se quiere ahorrar 
 `ActionButton` (botón con estado «ocupado») · `Card` (recuadro con borde; contenido en `.cuerpo`) · `Seccion` (Card con título y ayuda) · `DataTable` (Treeview; filas `(id, textos, etiqueta)`; etiquetas alza/baja/alerta/calma; actualiza en su lugar) · `SelectField` (combobox con claves) · `FormField` / `PasswordField` / `ShowPasswordToggle` / `DateField` (calendario propio) · `StatusMessage` (solo errores de formulario) · `ScrollFrame` (contenido en `.cuerpo`) · `MetricGrid` (cifras en cuadrícula) · `BarList` y `Medidor` (barras con Canvas) · `FigureView` (figura matplotlib genérica: `dibujar(figura, *datos)`) · `CandleChart`, `EquityChart`, `BacktestChart` (gráficos propios con su `*_render.py` sin Tk) · `Dialogo` (ver abajo).
 - **Ventanas emergentes**: heredan de `Dialogo` (modal, centrada; contenido en `self.formulario`, botones en `self.botones`, `self._campos` = clave del servicio → campo para repartir errores, y `self._presentar()` al final del constructor). Son vistas pasivas que abre la vista de la sección; esta reenvía errores por campo y sobreescribe `_padre_aviso()` para que los diálogos de aviso salgan sobre la ventana abierta.
 - **Formato en pantalla** (`iu/formato.py`, puro): `dinero`, `precio` (decimales según valor), `unidades`, `porcentaje`, `puntos`, `compacto`, `hace`, `fecha_hora`, `rango_fechas`, `dia_y_hora`; `TIPO_SINGULAR/PLURAL`. Toda cifra visible pasa por aquí.
+
+## Tokens (`iu/styles.py`; nunca fuentes/colores/espacios a mano)
+- `Fonts`: DISPLAY 24 b, TITLE 22 b, HEADING 18 b, SUBTITLE 11, BODY 10, VALUE 12 b, SMALL 8 (familia en `Fonts.FAMILY`). `Spacing`: XS 4, SM 8, MD 12, LG 20.
+- `Colors`: PRIMARY, MUTED, SUCCESS, DANGER, WARNING, INFO, SURFACE. `ButtonStyle`: PRIMARY, SUCCESS, LINK, DANGER_OUTLINE, SUCCESS_OUTLINE, LIGHT_OUTLINE, TOGGLE, TOGGLE_COMPRA, TOGGLE_VENTA, SWITCH. `Palette`: ALZA, BAJA, ALERTA, CALMA, FONDO, GRILLA, TEXTO, SMA, EMA, BOLLINGER, RSI, MACD, SENAL, TAMANO_TEXTO.
+
+## API de las bases (`iu/base/`)
+- `PanelView(parent, titulo=None, subtitulo="", padding)`: `establecer_subtitulo`, `mostrar_error`, `mostrar_exito` (diálogos), `esta_viva()`, `programar(ms, accion)` (se cancela solo al destruir), `_padre_aviso()` (sobreescribir si hay ventana emergente). Cada vista de sección define su `vincular_acciones(...)` y expone métodos `mostrar_*` / lectores.
+- `PanelController(vista)`: `_ejecutar(trabajo, al_terminar, al_fallar=None)` (hilo; descarta si la vista murió), `_al_fallar`, `_avisar_una_vez(clave, error)`, `_recuperado(clave)`. Para respuestas que pueden llegar tarde: contador de petición propio y descartar las viejas.
+- `FormView(parent, titulo, subtitulo)`: `_agregar_campo(clave, campo)`, `_agregar_mensaje()`, `_agregar_boton_principal(texto, texto_ocupado, comando)`, `valores()`, `ocupado`, `establecer_ocupado`, `mostrar_errores_campos`, `limpiar_errores`, `limpiar_campo`. `FormController(vista, servicio, navegador)`: `_ejecutar(trabajo, al_terminar)` evita doble envío, limpia errores y reparte `DatosInvalidos` bajo cada campo.
+- `Navegador.registrar(nombre, fabrica, en_shell=False, tamano=None, minimo=None, seccion_inicial=None)`.

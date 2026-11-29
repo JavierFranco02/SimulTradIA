@@ -1,5 +1,7 @@
 # datos_mercado: ingesta, worker, Mercado y gráfico (Operar está en `operar.md`)
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 ## Datos e ingesta
 - Cada activo tiene una fuente (`activos.id_fuente` → `fuentes_datos`; Binance cripto, Yahoo el resto). `fuentes_datos.nombre` enlaza con el cliente en `composition.py`. Fuente nueva = cliente en `clients/` + registro en `composition.py` + fila en `fuentes_datos`.
 - `IngestaService` agrupa activos por fuente y pide a cada cliente a su ritmo (Binance: precios 2 s, velas 60 s; Yahoo: 30 s y 300 s; fijo en el código). Si una fuente/activo falla se registra y los demás siguen. Fuente deshabilitada no se consulta. Guardar velas = borrar rango + insertar en una transacción.

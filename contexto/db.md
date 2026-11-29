@@ -1,5 +1,7 @@
 # contexto/db: base de datos real (PostgreSQL 9.3)
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 `database/schema.sql` es una GUÍA. La base real está en `database/simultradia_esquema.sql` (volcado) y los scripts `mercado.sql`, `operar.sql`, `operar_fase2.sql`, `portafolio.sql`, `ia.sql`, `ia_volatilidad.sql`. **Antes de escribir SQL o entidades, confirma las columnas con el usuario o con el volcado.**
 
 ## Reglas

@@ -1,6 +1,8 @@
 # estado: pendientes y deuda técnica (lo hecho está en el código)
 
-Hecho (resumen): login/registro/shell, Mercado, ingesta con 2 fuentes, Operar completo, Portafolio v1, IA de volatilidad (motor, worker, pantallas usuario y admin), Replay v1 (con historial), Backtesting v1, administración de Usuarios/Activos/Ingesta/Modelos IA. Los detalles pendientes de Replay y Backtesting están en sus archivos.
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
+Hecho = todo lo que está en el código y en los demás `.md` (incluidos Replay y Backtesting). Aquí solo lo que falta.
 
 ## Orden de lo que falta
 Watchlist → noticias → Coach → Glosario con tooltips → **Inicio** (al final, hoy provisional). Más adelante: **moneda de la aplicación** configurable con tasa de cambio. Cada pantalla nueva sigue `ui_diseno.md` (mockup primero).

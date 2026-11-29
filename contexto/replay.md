@@ -1,5 +1,7 @@
 # replay: repasar un tramo pasado vela a vela y operar sin ver el futuro
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 Solo usuarios que operan (`exigir_operador`). Un activo por sesión, sin retroceso, intervalos 15 m / 1 h / 1 d.
 
 ## Servicio (`services/replay_service.py` + `domain/reglas/replay.py`)

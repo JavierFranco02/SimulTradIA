@@ -1,5 +1,7 @@
 # contexto/ia: IA de volatilidad (vigente)
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 La dirección (AUC≈0,61, no superó la base) quedó apartada en `experimental/direccion/` (ignorada por git, sin ejecutarse; sus tablas siguen en la BD). Los horizontes 3/5/10 días se quitaron. Todo lo de abajo es lo vigente.
 
 ## Qué se predice
@@ -23,9 +25,6 @@ Las velas diarias empiezan 00:00 UTC pero PostgreSQL las devuelve en la zona de 
 - **«Predicciones IA»** (usuario y admin; `Notebook` solo interno): escáner a la izquierda (botones Todos/Alta/Normal/Baja con conteo, orden por ticker A–Z, columnas Activo/Rango/Nivel/vs. normal; color en el texto de la fila) + pestañas **Volatilidad** (3 tarjetas: nivel, rango, frente a lo normal; gráfico últimos 30 días + mañana; tarjetas hoy/normal/umbrales; factores; «Cómo se puede usar») · **Proyección de precio** (Monte Carlo, 5 días, «nivel a vigilar») · **Evaluación** (6 secciones) · **Registro vs. realidad** (predicho/real, banda 80 %). Sin modelo activo se explica por qué. Refresco cada 60 s; si cambia la predicción vigente se repide el detalle. Aviso: «Estimación estadística con fines educativos. No es asesoría financiera.»
 - **Admin «Modelos de IA»**: estado del ciclo, «Entrenar y evaluar» (confirma, en hilo, varios minutos), tabla de versiones, «Activar esta versión», «Comparar algoritmos». Si el admin sale, el entrenamiento termina y se guarda.
 - Textos y reglas de presentación en `iu/ia/textos.py` (puro); gráficos en `iu/ia/graficos.py` (matplotlib puro).
-
-## Verificado por el usuario (22/11/2026)
-Modelo v1 «Aprobado»: error ±38 % vs ±52 % (hoy) y ±44 % (promedio), mejor que ambas bases en 30/30 activos, nivel acertado 52 % vs 45 % (hoy) y 50 % (siempre normal).
 
 ## Ideas evaluadas, no hechas
 Volatilidad por hora (solo 1 h; medir antes contra el promedio de esa hora; requiere calendarios de sesión). Sentimiento de noticias, coach con modelo de lenguaje, explicación con SHAP (previsto, sin hacer).

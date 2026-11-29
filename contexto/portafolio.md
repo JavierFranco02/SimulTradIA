@@ -1,5 +1,7 @@
 # contexto/portafolio: servicio, métricas y pantalla
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 ## Servicio (`PortafolioService`, solo usuarios que operan: `exigir_operador`)
 - **Curva** de `snapshots_portafolio` (clave `id_cuenta`+`momento`): una foto por MINUTO (saldo, valor de posiciones, patrimonio). La guardan el worker cada 60 s (`guardar_snapshots`, job tras actualizar precios) y `obtener_portafolio` al abrir/refrescar (reescribe la fila del minuto), así la curva avanza con el worker apagado. Si la primera foto es posterior a `creada_en`, la curva arranca con el capital inicial. **No se reconstruye el pasado.** Posiciones sin precio se valoran a su costo.
 - **Compactación**: una vez por hora, lo de más de 7 días queda en UNA foto por hora (`SnapshotRepository.compactar`, función de ventana).

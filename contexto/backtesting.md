@@ -1,5 +1,7 @@
 # backtesting: probar una estrategia con datos del pasado
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 Solo usuarios que operan. Solo velas **diarias y cerradas** (hay 10 años). El resultado se compara SIEMPRE con comprar y mantener.
 
 ## Motor (`backtesting/`, Python puro, sin BD ni UI)

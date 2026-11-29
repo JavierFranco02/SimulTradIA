@@ -43,7 +43,7 @@ Vista ──callbacks (vincular_acciones)──► Controlador ──► Servici
 | Dominio `domain/` | Entidades (`dataclass`), enums, `reglas/` puras compartidas | Depender de nada |
 | Análisis `analisis/` | Cálculo puro sobre series/velas | BD, red, interfaz |
 | Núcleo `core/` | settings, db, security, session, exceptions, logging | negocio; importar services/repositories/iu |
-| Composición | `composition.crear_servicios(db)` arma todo (lo usan `main.py`, `worker.py`, `scripts/`) | |
+| Composición | `composition.crear_servicios(db)` arma todo (lo usan `main.py`, `worker.py`, `scripts/`). `Servicios` (dataclass): `usuario, usuario_admin, mercado, grafico, ingesta, activo_admin, fuente_admin, operar, volatilidad, modelo_volatilidad, portafolio, replay, backtesting`; los clientes se registran por `NOMBRE` (= `fuentes_datos.nombre`). Servicio nuevo = sumarlo a `Servicios` y a `crear_servicios` | |
 
 **Carpetas**: `main.py` (app), `worker.py` (proceso sin ventanas que programa jobs), `scripts/`, `database/`, `tests/` (`fakes.py` + subcarpetas), `src/simultradia/{app, composition, core, domain, repositories, services, clients, analisis, backtesting, ia, jobs, experimental, iu}`. `iu/` se agrupa por módulo (`auth, shell, inicio, mercado, ia, operar, portafolio, replay, backtesting, admin`) más `components/`, `base/`, `styles.py`, `formato.py`, `background.py`, `navegacion.py`, `rutas.py`. Cada módulo de `iu/` tiene `pantallas.py` con `registrar(navegador)`.
 
@@ -73,3 +73,14 @@ Archivos externos de "reglas" · singletons globales · SQL fuera de repositorio
 
 ## 8. Ejecutar y depurar
 Dos terminales con el entorno activo: `python worker.py` (precios, velas, órdenes, IA) y `python main.py`. Sin worker no hay precios nuevos ni se ejecutan límites/SL/TP. `python main.py -u <email|id>` entra sin login (solo depuración; las líneas marcadas `# DEBUG` en `main.py`/`app.py` y `debug_login.py`). Scripts: `scripts/crear_admin.py`, `scripts/recargar_velas_diarias.py` (una vez, tras subir las velas 1d a 10 años).
+
+## 9. Cómo escribir y mantener este contexto (instrucción para Claude)
+Estos archivos son **para Claude en chats futuros**, no para el usuario ni documentación. Objetivo: que Claude entienda el proyecto y sepa cómo trabajar y qué no hacer, leyendo lo mínimo.
+- **Prueba para cada línea**: «si la borro, ¿Claude se equivocaría o tendría que preguntar?». Si no, no va.
+- **Sí incluir**: qué hace cada parte y dónde está; reglas no obvias con su porqué en una frase; invariantes (orden de bloqueo, UTC, claves guardadas en BD, 9.3); límites de ttkbootstrap; trampas ya vividas; decisiones del usuario que no se reabren (y lo descartado, para no volver a proponerlo); qué no se pudo verificar.
+- **No incluir**: lo que se deduce leyendo el código (firmas, campos de entidades, listas de métodos); historial, fechas, numeración de decisiones; lo «ya hecho»; resultados de pruebas; textos literales de la UI; valores que cambian seguido; el mismo dato en dos archivos.
+- **Formato**: frases cortas y bullets; nombres exactos de archivo/clase/función; sin relleno. Un tema vive en UN solo archivo.
+- **Al cambiar el código**: edita solo el `.md` del módulo tocado. Si algo se borra o cambia, bórralo o corrígelo en el `.md` (no lo dejes «por si acaso»). Si el código contradice al `.md`, manda el código: corrige el `.md`.
+- **Tamaño máximo**: este archivo ≈ 2 000 palabras; cada módulo ≈ 900. Si crece, primero recorta (aplica la prueba de arriba) y después añade, antes de recortar hablar con el usuario sobre los cambios ha realizar en los `.md`.
+- **Archivo de módulo nuevo**: agrégalo a la tabla de `00_indice.md` (documentos y tarea → qué leer) y empieza con la línea «> Para Claude…» de los demás.
+- **Cuando el usuario pida actualizar el contexto**: lee el `.md` actual y el código cambiado, edita, recorta, y entrega en el zip solo los `.md` modificados.

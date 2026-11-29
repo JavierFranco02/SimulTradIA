@@ -1,5 +1,7 @@
 # operar: servicio, reglas y pantalla de Operar
 
+> Para Claude. Al editar este archivo: solo lo estrictamente necesario (reglas en `01_base.md` §9).
+
 El gráfico de Operar es `GraficoActivoView` (ver `datos_mercado.md`); aquí solo el ticket y las tablas.
 
 ## Operar: servicio y reglas (`OperarService` + `domain/reglas/operaciones.py`)

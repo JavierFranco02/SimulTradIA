@@ -10,6 +10,7 @@
 5. Si la tarea cruza módulos, leo el contexto de cada uno, no los demás.
 6. Al terminar, entrego en el zip los `contexto/*.md` que cambien (solo esos).
 7. Si el código contradice un `contexto/*.md`, manda el código: lo digo y entrego el md corregido.
+8. **Para escribir o actualizar estos archivos** sigo `01_base.md`§9: están escritos para mí, solo lo estrictamente necesario para entender y saber cómo trabajar, sin historial ni duplicados, y respetando los tamaños máximos a menos que sea estrictamente necesario agregar informacion, hablarlo con el usuario.
 
 ## Documentos
 | Archivo | Contiene |
