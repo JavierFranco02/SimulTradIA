@@ -10,7 +10,7 @@ from typing import Optional, Tuple
 from simultradia.domain.entities.backtest_entity import ResultadoBacktest
 from simultradia.domain.enums import MotivoSalida
 from simultradia.domain.reglas.estrategia import OPERADORES, SERIES, ReglasEstrategia
-from simultradia.iu.formato import dinero, porcentaje
+from simultradia.iu.formato import TIPO_SINGULAR, dinero
 from simultradia.services.backtesting_service import SolicitudCondicion, SolicitudReglas
 
 POCAS_OPERACIONES = 10     # con menos operaciones que esto, el resultado puede ser pura suerte
@@ -99,8 +99,54 @@ def describir_estrategia(ticker: Optional[str], sr: SolicitudReglas) -> str:
     return "%s %s Invierte el %s %% del capital en cada compra." % (compra, venta, sr.tamano.strip() or "…")
 
 
-def describir_reglas(r: ReglasEstrategia, ticker: Optional[str] = None) -> str:
-    return describir_estrategia(ticker, reglas_a_texto(r))
+# ---------------------------------------------------------------------------- cabecera de los resultados
+def _separadas_por_comas(modo: str, condiciones: Tuple[SolicitudCondicion, ...]) -> str:
+    """«SMA 20 cruza arriba SMA 50, RSI 14 es menor que 30». Con 2 o más se antepone «Todas:» o «Alguna:», porque
+    la coma sola no dice si hacen falta todas a la vez o basta una."""
+    frases = [texto_condicion(c) for c in condiciones]
+    texto = ", ".join(frases)
+    if len(frases) > 1:
+        texto = ("Todas: " if modo == "todas" else "Alguna: ") + texto
+    return texto
+
+
+def lineas_reglas(r: ReglasEstrategia) -> Tuple[str, str, str]:
+    """(compra, venta, protección): las tres líneas de la cabecera de los resultados."""
+    sr = reglas_a_texto(r)
+    compra = _separadas_por_comas(sr.modo_entrada, sr.entrada) or "—"
+    venta = _separadas_por_comas(sr.modo_salida, sr.salida) or "Sin condiciones de venta"
+    proteccion = " · ".join((
+        "stop-loss %s %%" % sr.stop_loss if sr.stop_loss else "sin stop-loss",
+        "take-profit %s %%" % sr.take_profit if sr.take_profit else "sin take-profit",
+        "invierte el %s %% del capital" % sr.tamano))
+    return compra, venta, proteccion[0].upper() + proteccion[1:]
+
+
+def duracion_periodo(desde, hasta) -> str:
+    """«3 años», «8 meses» o «20 días», según lo largo que sea el periodo."""
+    dias = (hasta - desde).days
+    if dias >= 365:
+        anios = round(dias / 365.25)
+        return "%d %s" % (anios, "año" if anios == 1 else "años")
+    if dias >= 30:
+        meses = round(dias / 30.44)
+        return "%d %s" % (meses, "mes" if meses == 1 else "meses")
+    return "%d %s" % (dias, "día" if dias == 1 else "días")
+
+
+def rango_periodo(r: ResultadoBacktest) -> str:
+    return "%s – %s" % (fecha(r.desde), fecha(r.hasta))
+
+
+def detalle_periodo(r: ResultadoBacktest) -> str:
+    """«3 años · 750 velas diarias · capital 10 000,00 USD»."""
+    return "%s · %d velas diarias · capital %s" % (
+        duracion_periodo(r.desde, r.hasta), len(r.puntos), dinero(r.capital_inicial, r.moneda))
+
+
+def nombre_y_tipo(r: ResultadoBacktest) -> str:
+    """«Apple · Acción»."""
+    return "%s · %s" % (r.nombre_activo, TIPO_SINGULAR[r.tipo])
 
 
 # ---------------------------------------------------------------------------- resultados
@@ -108,32 +154,52 @@ def nombre_sugerido(r: ResultadoBacktest) -> str:
     return ("%s · %s – %s" % (r.ticker, fecha(r.desde), fecha(r.hasta)))[:100]
 
 
-def encabezado(r: ResultadoBacktest) -> str:
-    return "%s · %s · velas de 1 día · %s – %s" % (r.ticker, r.nombre_activo, fecha(r.desde), fecha(r.hasta))
-
-
 def veredicto(r: ResultadoBacktest) -> Tuple[str, str, str]:
-    """(título, tono, explicación). El tono es «bien», «mal» o «aviso»: la pantalla lo pasa a color."""
+    """(título corto, tono, explicación). El tono es «bien», «mal» o «aviso»: la pantalla lo pasa a color.
+
+    La «referencia» es comprar y mantener. El título dice solo cómo quedó frente a ella; la explicación da el
+    contexto en una frase, con la diferencia en DINERO (las cifras y las barras ya muestran el resto)."""
     if not r.operaciones:
-        return ("No hizo ninguna operación", "aviso",
+        return ("Sin operaciones", "aviso",
                 "Las condiciones de compra nunca se cumplieron en este periodo. Prueba con otras condiciones o con "
                 "un periodo más largo.")
-    gano = r.rentabilidad_pct > r.buy_hold_pct
-    empato = r.rentabilidad_pct == r.buy_hold_pct
-    detalle = "Tu estrategia %s %s y comprar y mantener %s %s." % (
-        "ganó" if r.rentabilidad_pct >= 0 else "perdió", porcentaje(abs(r.rentabilidad_pct)),
-        "ganó" if r.buy_hold_pct >= 0 else "perdió", porcentaje(abs(r.buy_hold_pct)))
-    detalle += " Estuvo invertida el %s %% del tiempo y su peor caída fue %s contra %s." % (
-        numero(round(r.tiempo_invertido_pct)), porcentaje(Decimal(str(round(r.caida_maxima, 1)))),
-        porcentaje(Decimal(str(round(r.caida_maxima_buy_hold, 1)))))
-    if len(r.operaciones) < POCAS_OPERACIONES:
-        detalle += (" Con solo %d %s el resultado no es confiable: puede ser suerte." % (
-            len(r.operaciones), "operación" if len(r.operaciones) == 1 else "operaciones"))
-    if empato:
-        return "Dio lo mismo que comprar y mantener.", "aviso", detalle
-    # Rojo solo si la estrategia perdió dinero; si ganó pero menos que comprar y mantener, es un aviso (no una pérdida).
-    tono = ("bien" if r.rentabilidad_pct >= 0 else "aviso") if gano else ("aviso" if r.rentabilidad_pct >= 0 else "mal")
-    return "Le ganó a comprar y mantener." if gano else "Perdió contra comprar y mantener.", tono, detalle
+    ganancia = r.capital_final - r.capital_inicial
+    ganancia_bh = r.buy_hold_final - r.capital_inicial
+    diferencia = r.capital_final - r.buy_hold_final
+    mas = dinero(abs(diferencia), r.moneda)
+    inicio = "Ganaste dinero" if ganancia > 0 else "Perdiste dinero" if ganancia < 0 else "No ganaste ni perdiste"
+
+    if diferencia > 0:
+        titulo = "Superó la referencia"
+        tono = "bien" if ganancia > 0 else "aviso"
+        if ganancia < 0:
+            detalle = "Perdiste dinero, pero menos que comprar y mantener: terminaste con %s más." % mas
+        else:
+            detalle = "%s y terminaste con %s más que comprar y mantener." % (inicio, mas)
+    elif diferencia < 0:
+        titulo = "Quedó por debajo de la referencia"
+        if ganancia > 0:
+            tono = "aviso"
+            detalle = "Ganaste dinero, pero comprar y mantener habría ganado más: terminaste con %s menos." % mas
+        elif ganancia_bh > 0:
+            tono = "mal"
+            detalle = "%s mientras comprar y mantener ganaba: terminaste con %s menos." % (inicio, mas)
+        else:
+            tono = "mal"
+            detalle = "Perdiste más que comprar y mantener: terminaste con %s menos." % mas
+    else:
+        titulo, tono = "Igualó la referencia", "aviso"
+        detalle = "Terminaste con el mismo capital que comprar y mantener."
+    return titulo, tono, detalle
+
+
+def aviso_pocas_operaciones(r: ResultadoBacktest) -> Optional[str]:
+    """El aviso de que el resultado puede ser suerte (None si hay operaciones de sobra o ninguna)."""
+    n = len(r.operaciones)
+    if not 0 < n < POCAS_OPERACIONES:
+        return None
+    return "Con solo %d %s el resultado no es confiable: puede ser suerte." % (
+        n, "operación" if n == 1 else "operaciones")
 
 
 def moneda_dinero(valor: Decimal, r: ResultadoBacktest, con_signo: bool = False) -> str:
