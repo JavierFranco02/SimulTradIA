@@ -23,6 +23,7 @@
 | `ia.md` | IA de volatilidad (motor, servicios, worker, pantallas) |
 | `replay.md` | Replay histórico (sesiones, avance vela a vela, historial) |
 | `backtesting.md` | Motor, reglas, servicio y pantalla de Backtesting |
+| `inicio.md` | Pantalla de Inicio: resumen del usuario y estado del sistema para el admin |
 | `admin_auth.md` | Login/registro, contraseña temporal, administración |
 | `db.md` | Tablas reales y reglas de PostgreSQL 9.3 |
 | `estado.md` | Pendientes y deuda técnica |
@@ -34,6 +35,7 @@
 | Mercado: lista o gráfico | datos_mercado + ui_diseno | `iu/mercado/*`, `services/{mercado,grafico}_service.py`, `iu/components/candle_*.py`, `analisis/{velas,indicadores}.py` |
 | Precios, ingesta, worker, clientes | datos_mercado | `services/ingesta_service.py`, `clients/*`, `worker.py`, `jobs/*`, `domain/reglas/intervalos.py` |
 | Portafolio | portafolio + ui_diseno | `iu/portafolio/*`, `services/portafolio_service.py`, `analisis/metricas.py`, `domain/reglas/portafolio.py`, `iu/components/equity_*.py`, `repositories/snapshot_repository.py` |
+| Inicio | inicio + ui_diseno | `iu/inicio/*`, `services/inicio_service.py`, `domain/reglas/inicio.py`, `domain/entities/resumen_inicio_entity.py`, `repositories/actividad_repository.py`, `iu/components/{sparkline,barra_apilada}.py` |
 | IA / volatilidad / modelos | ia (+ admin_auth si es admin) | `ia/*`, `analisis/{volatilidad,montecarlo}.py`, `services/*volatilidad*.py`, `domain/reglas/volatilidad.py`, `iu/ia/*`, `iu/admin/modelos_ia_*` |
 | Replay | replay + operar (+ ui_diseno) | `iu/replay/*`, `services/replay_service.py`, `domain/reglas/replay.py`, `domain/entities/sesion_replay_entity.py`, `repositories/sesion_replay_repository.py`, `iu/components/date_field.py`, `services/operar_service.py` |
 | Backtesting | backtesting (+ ui_diseno) | `iu/backtesting/*`, `services/backtesting_service.py`, `backtesting/*`, `domain/reglas/estrategia.py`, `domain/entities/{estrategia,backtest}_entity.py`, `repositories/backtesting_repository.py`, `iu/components/backtest_*.py` |
@@ -42,6 +44,6 @@
 | Pantalla nueva | ui_diseno + módulo parecido | una pantalla similar, `iu/base/*`, `iu/navegacion.py`, `iu/rutas.py`, `iu/shell/pantallas.py` |
 | BD / SQL / repositorio | db | el repositorio afectado |
 | Qué sigue | estado | ninguno |
-| Watchlist, noticias, Coach, Inicio (futuro) | estado + ui_diseno | lo que haga falta |
+| Watchlist, noticias, Coach (futuro) | estado + ui_diseno | lo que haga falta |
 
 Para crear servicios o pantallas nuevas casi siempre necesito además: `composition.py`, `iu/base/panel_view.py`, `iu/base/panel_controller.py`.
