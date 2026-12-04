@@ -80,6 +80,18 @@ class OrdenRepository:
             e.id_ejecucion = cur.fetchone().id_ejecucion
         return e
 
+    def listar_ejecuciones_de_cuenta(self, conn, id_cuenta: int) -> List[Ejecucion]:
+        """TODAS las ejecuciones de la cuenta, de la más vieja a la más nueva. Reconstruir patrimonio las usa para
+        saber qué dinero y qué posiciones tenía la cuenta en cada momento."""
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT id_ejecucion, id_orden, id_cuenta, id_activo, lado, cantidad, precio, comision, ejecutada_en
+                   FROM ejecuciones WHERE id_cuenta = %s ORDER BY ejecutada_en, id_ejecucion""", (id_cuenta,))
+            return [Ejecucion(id_orden=f.id_orden, id_cuenta=f.id_cuenta, id_activo=f.id_activo,
+                              lado=LadoOrden(f.lado), cantidad=f.cantidad, precio=f.precio, comision=f.comision,
+                              ejecutada_en=f.ejecutada_en, id_ejecucion=f.id_ejecucion)
+                    for f in cur.fetchall()]
+
     # --------------------------------------------------------------- interno
     def _listar(self, conn, resto: str, parametros) -> List[Orden]:
         with conn.cursor() as cur:
