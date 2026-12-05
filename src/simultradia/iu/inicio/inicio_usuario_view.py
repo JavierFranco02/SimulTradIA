@@ -58,6 +58,14 @@ class InicioUsuarioView(PanelView):
                          padding=Spacing.MD)
         self._al_ir_a: Optional[Callable[[str], None]] = None
         self._tabla_visible: Optional[bool] = None       # None = todavía no se decidió qué mostrar
+        # Cada bloque guarda una «clave» de su estructura (qué filas o tarjetas tiene). Con la misma clave solo se
+        # cambian textos y colores; si cambia, se vuelve a armar. Así los refrescos no hacen parpadear la pantalla.
+        self._clave_reparto: Optional[tuple] = None
+        self._widgets_reparto: list = []              # por grupo: (punto de color, nombre, monto, porcentaje)
+        self._clave_mercado: Optional[tuple] = None
+        self._tarjetas_mercado: dict = {}             # id del activo -> (etiqueta de la variación, sparkline)
+        self._clave_ia: Optional[tuple] = None
+        self._bloques_ia: list = []                   # por predicción: (etiqueta del nivel, medidor, detalle)
         marco = ScrollFrame(self, ancho=900, padding=Spacing.SM)
         marco.pack(fill="both", expand=True)
         c = marco.cuerpo
@@ -174,48 +182,70 @@ class InicioUsuarioView(PanelView):
     def _mostrar_reparto(self, r: ResumenInicioUsuario) -> None:
         invertido = sum((g.porcentaje for g in r.reparto if g.tipo is not None), Decimal(0))
         self._anillo.mostrar(r.reparto, "%d %%" % round(invertido), "invertido")
-        for hijo in self._filas_reparto.winfo_children():
-            hijo.destroy()
-        for grupo, color in zip(r.reparto, colores_reparto(r.reparto)):
-            fila = ttk.Frame(self._filas_reparto)
-            fila.pack(fill="x", pady=2)
-            fila.columnconfigure(1, weight=1)
-            tk.Frame(fila, width=10, height=10, background=color).grid(row=0, column=0, rowspan=2,
-                                                                        padx=(0, Spacing.SM))
-            ttk.Label(fila, text=textos.etiqueta_reparto(grupo.tipo, grupo.posiciones),
-                      font=Fonts.BODY).grid(row=0, column=1, sticky="w")
-            ttk.Label(fila, text=dinero(grupo.valor, r.moneda), font=Fonts.SMALL).grid(row=1, column=1, sticky="w")
-            ttk.Label(fila, text=porcentaje(grupo.porcentaje), font=Fonts.VALUE).grid(
-                row=0, column=2, rowspan=2, sticky="e", padx=(Spacing.SM, 0))
+        clave = tuple(g.tipo for g in r.reparto)
+        if clave != self._clave_reparto:
+            for hijo in self._filas_reparto.winfo_children():
+                hijo.destroy()
+            self._widgets_reparto = [self._crear_fila_reparto() for _ in r.reparto]
+            self._clave_reparto = clave
+        for (punto, nombre, monto, porcentaje_), grupo, color in zip(self._widgets_reparto, r.reparto,
+                                                                      colores_reparto(r.reparto)):
+            punto.configure(background=color)
+            nombre.configure(text=textos.etiqueta_reparto(grupo.tipo, grupo.posiciones))
+            monto.configure(text=dinero(grupo.valor, r.moneda))
+            porcentaje_.configure(text=porcentaje(grupo.porcentaje))
         self._metricas_reparto.establecer([
             ("Resultado sin vender", dinero(r.pnl_no_realizado, r.moneda, con_signo=True), _color(r.pnl_no_realizado)),
             ("Resultado ya vendido", dinero(r.pnl_realizado, r.moneda, con_signo=True), _color(r.pnl_realizado))])
 
+    def _crear_fila_reparto(self):
+        fila = ttk.Frame(self._filas_reparto)
+        fila.pack(fill="x", pady=2)
+        fila.columnconfigure(1, weight=1)
+        punto = tk.Frame(fila, width=10, height=10)
+        punto.grid(row=0, column=0, rowspan=2, padx=(0, Spacing.SM))
+        nombre = ttk.Label(fila, text="", font=Fonts.BODY)
+        nombre.grid(row=0, column=1, sticky="w")
+        monto = ttk.Label(fila, text="", font=Fonts.SMALL)
+        monto.grid(row=1, column=1, sticky="w")
+        porcentaje_ = ttk.Label(fila, text="", font=Fonts.VALUE)
+        porcentaje_.grid(row=0, column=2, rowspan=2, sticky="e", padx=(Spacing.SM, 0))
+        return punto, nombre, monto, porcentaje_
+
     def _mostrar_mercado(self, r: ResumenInicioUsuario) -> None:
-        for hijo in self._cuerpo_mercado.winfo_children():
-            hijo.destroy()
-        if not r.mercado:
-            ttk.Label(self._cuerpo_mercado, text="Sin movimientos todavía: hacen falta precios.",
-                      font=Fonts.BODY).grid(row=0, column=0, columnspan=3, sticky="w")
-            return
-        grupos = ([m for m in r.mercado if m.variacion_pct >= 0], [m for m in r.mercado if m.variacion_pct < 0])
-        for numero_fila, movimientos in enumerate(grupos):
-            for columna, m in enumerate(movimientos[:3]):
-                tarjeta = Card(self._cuerpo_mercado, padding=Spacing.SM)
-                tarjeta.grid(row=numero_fila, column=columna, sticky="nsew",
-                             padx=(0 if columna == 0 else Spacing.SM, 0),
-                             pady=(0 if numero_fila == 0 else Spacing.SM, 0))
-                arriba = ttk.Frame(tarjeta.cuerpo)
-                arriba.pack(fill="x")
-                nombres = ttk.Frame(arriba)
-                nombres.pack(side="left")
-                ttk.Label(nombres, text=m.ticker, font=Fonts.VALUE).pack(anchor="w")
-                ttk.Label(nombres, text=m.nombre, font=Fonts.SMALL).pack(anchor="w")
-                ttk.Label(arriba, text=porcentaje(m.variacion_pct, con_signo=True), font=Fonts.HEADING,
-                          **_estilo(m.variacion_pct)).pack(side="right")
-                mini = Sparkline(tarjeta.cuerpo, alto=36)
-                mini.pack(fill="x", pady=(Spacing.SM, 0))
-                mini.establecer(m.cierres, Palette.ALZA if m.variacion_pct >= 0 else Palette.BAJA)
+        grupos = ([m for m in r.mercado if m.variacion_pct >= 0][:3], [m for m in r.mercado if m.variacion_pct < 0][:3])
+        clave = tuple(tuple(m.id_activo for m in g) for g in grupos) if r.mercado else ("vacio",)
+        if clave != self._clave_mercado:
+            for hijo in self._cuerpo_mercado.winfo_children():
+                hijo.destroy()
+            self._tarjetas_mercado = {}
+            if not r.mercado:
+                ttk.Label(self._cuerpo_mercado, text="Sin movimientos todavía: hacen falta precios.",
+                          font=Fonts.BODY).grid(row=0, column=0, columnspan=3, sticky="w")
+            for numero_fila, movimientos in enumerate(grupos):
+                for columna, m in enumerate(movimientos):
+                    self._tarjetas_mercado[m.id_activo] = self._crear_tarjeta_mercado(m, numero_fila, columna)
+            self._clave_mercado = clave
+        for m in grupos[0] + grupos[1]:
+            variacion, mini = self._tarjetas_mercado[m.id_activo]
+            variacion.configure(text=porcentaje(m.variacion_pct, con_signo=True), **_estilo(m.variacion_pct))
+            mini.establecer(m.cierres, Palette.ALZA if m.variacion_pct >= 0 else Palette.BAJA)
+
+    def _crear_tarjeta_mercado(self, m, numero_fila: int, columna: int):
+        tarjeta = Card(self._cuerpo_mercado, padding=Spacing.SM)
+        tarjeta.grid(row=numero_fila, column=columna, sticky="nsew",
+                     padx=(0 if columna == 0 else Spacing.SM, 0), pady=(0 if numero_fila == 0 else Spacing.SM, 0))
+        arriba = ttk.Frame(tarjeta.cuerpo)
+        arriba.pack(fill="x")
+        nombres = ttk.Frame(arriba)
+        nombres.pack(side="left")
+        ttk.Label(nombres, text=m.ticker, font=Fonts.VALUE).pack(anchor="w")
+        ttk.Label(nombres, text=m.nombre, font=Fonts.SMALL).pack(anchor="w")
+        variacion = ttk.Label(arriba, text="", font=Fonts.HEADING)
+        variacion.pack(side="right")
+        mini = Sparkline(tarjeta.cuerpo, alto=36)
+        mini.pack(fill="x", pady=(Spacing.SM, 0))
+        return variacion, mini
 
     def _mostrar_posiciones(self, r: ResumenInicioUsuario) -> None:
         hay = bool(r.posiciones)
@@ -255,8 +285,6 @@ class InicioUsuarioView(PanelView):
             self._sin_posiciones.pack(fill="x")
 
     def _mostrar_predicciones(self, r: ResumenInicioUsuario) -> None:
-        for hijo in self._cuerpo_ia.winfo_children():
-            hijo.destroy()
         if not r.posiciones:
             mensaje = "Cuando tengas posiciones, aquí verás cuánto se espera que se muevan mañana."
         elif not r.hay_modelo:
@@ -264,28 +292,39 @@ class InicioUsuarioView(PanelView):
         elif not r.predicciones:
             mensaje = "Tus activos aún no tienen una predicción para mañana."
         else:
-            for numero, senal in enumerate(r.predicciones):
-                self._bloque_prediccion(senal, numero)
-            return
-        ttk.Label(self._cuerpo_ia, text=mensaje, font=Fonts.BODY, wraplength=700, justify="left").grid(
-            row=0, column=0, columnspan=3, sticky="w", pady=(Spacing.SM, 0))
+            mensaje = ""
+        clave = ("mensaje", mensaje) if mensaje else tuple(s.prediccion.id_activo for s in r.predicciones)
+        if clave != self._clave_ia:
+            for hijo in self._cuerpo_ia.winfo_children():
+                hijo.destroy()
+            self._bloques_ia = []
+            if mensaje:
+                ttk.Label(self._cuerpo_ia, text=mensaje, font=Fonts.BODY, wraplength=700, justify="left").grid(
+                    row=0, column=0, columnspan=3, sticky="w", pady=(Spacing.SM, 0))
+            else:
+                self._bloques_ia = [self._crear_bloque_prediccion(s.ticker, n) for n, s in enumerate(r.predicciones)]
+            self._clave_ia = clave
+        for (nivel, medidor, detalle), senal in zip(self._bloques_ia, r.predicciones):
+            p = senal.prediccion
+            nivel.configure(text=textos_ia.titulo_nivel(p.nivel), bootstyle=_ESTILO_NIVEL[p.nivel])
+            medidor.establecer(min(p.veces_lo_normal / 2.0, 1.0), _COLOR_NIVEL[p.nivel])
+            detalle.configure(text="Rango %s · %s" % (textos_ia.rango(p.rango_predicho),
+                                                      textos_ia.veces(p.veces_lo_normal)))
 
-    def _bloque_prediccion(self, senal, numero: int) -> None:
-        p = senal.prediccion
+    def _crear_bloque_prediccion(self, ticker: str, numero: int):
         bloque = ttk.Frame(self._cuerpo_ia)
         bloque.grid(row=numero // 3, column=numero % 3, sticky="ew", pady=(Spacing.SM, 0),
                     padx=(0 if numero % 3 == 0 else Spacing.MD, 0))
         cabecera = ttk.Frame(bloque)
         cabecera.pack(fill="x")
-        ttk.Label(cabecera, text=senal.ticker, font=Fonts.VALUE).pack(side="left")
-        ttk.Label(cabecera, text=textos_ia.titulo_nivel(p.nivel), font=Fonts.SMALL,
-                  bootstyle=_ESTILO_NIVEL[p.nivel]).pack(side="right")
+        ttk.Label(cabecera, text=ticker, font=Fonts.VALUE).pack(side="left")
+        nivel = ttk.Label(cabecera, text="", font=Fonts.SMALL)
+        nivel.pack(side="right")
         medidor = Medidor(bloque, marca=0.5)              # la marca es «un día normal»
         medidor.pack(fill="x", pady=(2, 0))
-        medidor.establecer(min(p.veces_lo_normal / 2.0, 1.0), _COLOR_NIVEL[p.nivel])
-        ttk.Label(bloque, text="Rango %s · %s" % (textos_ia.rango(p.rango_predicho),
-                                                  textos_ia.veces(p.veces_lo_normal)),
-                  font=Fonts.SMALL).pack(anchor="w")
+        detalle = ttk.Label(bloque, text="", font=Fonts.SMALL)
+        detalle.pack(anchor="w")
+        return nivel, medidor, detalle
 
     def _ir(self, seccion: str) -> None:
         if self._al_ir_a:

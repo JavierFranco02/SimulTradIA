@@ -22,6 +22,7 @@ Una sola sección «inicio» (`iu/inicio/pantallas.py`) que elige la vista segú
 - «Mercado hoy»: seis tarjetas (`Card` + `Sparkline` de 24 velas de 1 h), arriba las que suben y abajo las que bajan, ENCIMA de «Mis posiciones».
 - «Mis posiciones»: `DataTable` de 6 filas con Activo, Valor, P&L, P&L % y Stop-loss (la tabla completa está en Operar). Los TOTALES van en una franja `MetricGrid` debajo de la tabla, fuera de ella: siempre se ven aunque la tabla tenga scroll. Sin posiciones: texto + «Ir a Mercado ▸».
 - «Mañana en tus activos» a todo el ancho, en bloques de 3 por fila (`Medidor` con marca en 1×).
+- **Los refrescos actualizan en su lugar**: cada bloque que cambia de forma (lista del reparto, tarjetas de mercado, bloques de IA) guarda una «clave» de su estructura (qué filas o activos muestra); con la misma clave solo se reasignan textos, colores y mini-gráficos, y solo si cambia se destruye y vuelve a armar. `MetricGrid.establecer` también reutiliza sus celdas. La vista del admin y `BarList` todavía destruyen y recrean en cada refresco (sin síntoma hasta ahora).
 - Tabla/«sin posiciones» solo se re-empaquetan cuando cambia el estado (re-empaquetar una pieza la manda al final del contenedor).
 - Componentes: `Sparkline` solo para mini-gráficos de tendencia; `BarraApilada` la usa el admin. Textos puros en `iu/inicio/textos.py`.
 
