@@ -17,7 +17,7 @@ Un trigger (`AFTER INSERT/UPDATE OF saldo_disponible, capital_inicial` en `cuent
 
 ## Qué detecta (`Hallazgo`)
 - **Hueco**: dos fotos seguidas (o la última y ahora, o la creación y la primera) a más de 3 h.
-- **Foto que no cuadra**: su saldo no es ninguno de los que la cuenta tuvo en ese minuto, y/o el valor de sus posiciones queda fuera del mín–máx de la vela de su minuto (≤7 días), hora (≤1 año) o día, ±0,1 %. Sin velas, o con una ejecución en ese minuto, el valor no se juzga. Se agrupan las seguidas.
+- **Foto que no cuadra**: su saldo no es ninguno de los que la cuenta tuvo en ese minuto, y/o el valor de sus posiciones queda fuera del mín–máx de las velas (de minuto ≤7 días, de hora ≤1 año, de día) ±0,1 %. Se miran desde un minuto antes y desde el RETRASO de la fuente (`retraso_precios` del cliente: Yahoo 15 min, Binance 0), y se suma el último cierre anterior: con el mercado cerrado o recién abierto el precio guardado es el de la sesión anterior, que la vela diaria (fechada a medianoche UTC, de la sesión que aún no empezó) no incluye. Sin velas, o con una ejecución en ese minuto, el valor no se juzga. Se agrupan las seguidas. La curva calculada NO aplica el retraso.
 - **Dinero a mano**: movimiento sin operación, con hora y origen (o «estimado» si es el ajuste sembrado). **Capital cambiado**. **Operación sin saldo**: ejecución sin movimiento que la refleje. **Saldo desfasado**: saldo de hoy ≠ saldo calculado (falta sembrar o hay un cambio no registrado).
 - Estado: «No cuadra» = alguno de los cuatro del dinero; «Sin fotos»; «Huecos» = hueco o foto que no cuadra; «Sana».
 

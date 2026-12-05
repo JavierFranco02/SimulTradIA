@@ -187,9 +187,10 @@ class _VelasDe:
         self.inicios = [v.momento for v in self.velas]
         self.duracion = duracion
 
-    def que_contiene(self, momento: datetime) -> Optional[Vela]:
-        i = bisect_right(self.inicios, momento) - 1
-        return self.velas[i] if i >= 0 and momento < self.inicios[i] + self.duracion else None
+    def entre(self, desde: datetime, hasta: datetime) -> List[Vela]:
+        """Las velas que se solapan con [desde, hasta]."""
+        i, j = max(bisect_right(self.inicios, desde) - 1, 0), bisect_right(self.inicios, hasta)
+        return [v for v in self.velas[i:j] if v.momento + self.duracion > desde]
 
     def terminada_antes_de(self, momento: datetime) -> Optional[Vela]:
         """La última vela ya TERMINADA en `momento` (no mira el futuro)."""
@@ -207,7 +208,10 @@ class PreciosVelas:
     Las de 1 minuto cubren solo los últimos días (no se guardan en la base: se bajan para calcular)."""
 
     def __init__(self, h1: Dict[int, Sequence[Vela]], m1: Optional[Dict[int, Sequence[Vela]]] = None,
-                 d1: Optional[Dict[int, Sequence[Vela]]] = None):
+                 d1: Optional[Dict[int, Sequence[Vela]]] = None, retrasos: Optional[Dict[int, timedelta]] = None):
+        """`retrasos`: cuánto se atrasa la cotización de un activo respecto del mercado (Yahoo: ~15 min en acciones, ETF
+        e índices; Binance, nada). Sin dato, ninguno."""
+        self._retrasos = retrasos or {}
         self._series: Dict[int, List[_VelasDe]] = {}       # por activo, de la vela más fina a la más gruesa
         for duracion, velas in ((_UN_MINUTO, m1), (_UNA_HORA, h1), (_UN_DIA, d1)):
             for id_activo, lista in (velas or {}).items():
@@ -239,16 +243,22 @@ class PreciosVelas:
         return max(candidatas)[1] if candidatas else None
 
     def rango(self, id_activo: int, momento: datetime, ahora: datetime) -> Optional[Tuple[Decimal, Decimal]]:
-        """(mínimo, máximo) que tuvo el precio en `momento`, según la vela más fina disponible para esa edad: de 1
-        minuto (hasta 7 días), de 1 hora (hasta 1 año) o de 1 día. Se miran la vela del momento y la del minuto anterior
-        (la foto pudo tomar la cotización un instante antes). None si no hay vela con la que juzgar."""
+        """(mínimo, máximo) que pudo tener el precio guardado en una foto de `momento`, según la vela más fina disponible
+        para esa edad: de 1 minuto (hasta 7 días), de 1 hora (hasta 1 año) o de 1 día. Se miran las velas desde un minuto
+        antes (la foto pudo tomar la cotización un instante antes) y desde el retraso de la fuente, hasta el momento. A
+        eso se suma el último cierre anterior: con el mercado cerrado o recién abierto el precio guardado es el de la
+        sesión anterior, que la vela del día (de la sesión que aún no empezó) no incluye. None si no hay con qué juzgar."""
         edad = ahora - momento
+        desde = momento - self._retrasos.get(id_activo, timedelta(0)) - _UN_MINUTO
         for serie in self._series.get(id_activo, []):
             if (serie.duracion == _UN_MINUTO and edad > _SIETE_DIAS) or (serie.duracion == _UNA_HORA and edad > _UN_ANO):
                 continue
-            velas = [v for v in (serie.que_contiene(momento), serie.que_contiene(momento - _UN_MINUTO)) if v is not None]
+            velas = serie.entre(desde, momento)
             if velas:
-                return min(v.minimo for v in velas), max(v.maximo for v in velas)
+                anterior = serie.terminada_antes_de(desde)
+                bajos = [v.minimo for v in velas] + ([anterior.cierre] if anterior is not None else [])
+                altos = [v.maximo for v in velas] + ([anterior.cierre] if anterior is not None else [])
+                return min(bajos), max(altos)
         return None
 
 

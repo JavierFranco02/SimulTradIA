@@ -99,6 +99,7 @@ class YahooCliente:
     EJEMPLO_TICKER = "AAPL"
     segundos_entre_cotizaciones = 30
     segundos_entre_velas = 300
+    retraso_precios = timedelta(minutes=15)    # lo que se atrasa la cotización (Reconstruir patrimonio lo tiene en cuenta)
 
     @staticmethod
     def _yf():

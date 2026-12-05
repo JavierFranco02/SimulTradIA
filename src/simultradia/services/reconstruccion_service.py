@@ -75,7 +75,9 @@ class ReconstruccionService:
                 por_activo[id_activo] = self._completar(activos.get(id_activo), por_activo[id_activo],
                                                         intervalo, ahora, avisos)
         minutos = {i: self._bajar_minutos(activos.get(i), ahora, avisos) for i in usados}
-        precios = PreciosVelas(h1=velas[IntervaloVela.H1], m1=minutos, d1=velas[IntervaloVela.D1])
+        retrasos = {i: getattr(self._clientes.get(activos[i].fuente), "retraso_precios", timedelta(0))
+                    for i in usados if i in activos}
+        precios = PreciosVelas(h1=velas[IntervaloVela.H1], m1=minutos, d1=velas[IntervaloVela.D1], retrasos=retrasos)
         analisis = [analizar_cuenta(c, emails.get(c.id_usuario, "usuario %d" % c.id_usuario), fotos, ejecuciones,
                                     movimientos, precios, ahora) for c, fotos, ejecuciones, movimientos in datos]
         return ResultadoReconstruccion(analisis, avisos, ahora)

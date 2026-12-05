@@ -119,6 +119,38 @@ class EmparejarTest(unittest.TestCase):
         self.assertEqual(sin_saldo, [c1])
 
 
+class PrecioDeUnaFotoTest(unittest.TestCase):
+    """El rango de precios con que se juzga una foto no debe dar falsos positivos con mercado cerrado ni con retraso."""
+    ahora = t(18, 12)
+
+    def foto_mala(self, fotos, precios, ejecucion):
+        movimientos = [mov(t(1), None, 10000), movimiento_de(ejecucion.ejecutada_en, 10000, ejecucion)]
+        c = cuenta(10000 + flujo_de(ejecucion), creada=t(1))
+        return analizar_cuenta(c, "a@x", fotos, [ejecucion], movimientos, precios, self.ahora).malas
+
+    def test_antes_de_abrir_el_mercado_vale_el_cierre_de_ayer_aunque_el_dia_abra_con_un_hueco(self):
+        # Velas diarias (Yahoo las fecha a medianoche UTC): ayer cerró en 100 (95-105); hoy todo el día está entre 110 y 120.
+        # Una foto de las 08:24 de Buenos Aires (11:24 UTC), con el mercado cerrado, trae el cierre de ayer: está bien.
+        d1 = [Vela(t(17), D(98), D(105), D(95), D(100), D(1)), Vela(t(18), D(112), D(120), D(110), D(115), D(1))]
+        malas = self.foto_mala([foto(t(18, 11, 24), 9900, 100)], PreciosVelas({}, d1={7: d1}), compra(t(10), 1, 100, 0))
+        self.assertEqual(malas, [])
+
+    def test_un_precio_que_no_fue_ni_el_cierre_de_ayer_ni_ninguno_de_hoy_sigue_marcandose(self):
+        d1 = [Vela(t(17), D(98), D(105), D(95), D(100), D(1)), Vela(t(18), D(112), D(120), D(110), D(115), D(1))]
+        malas = self.foto_mala([foto(t(18, 11, 24), 9900, 60)], PreciosVelas({}, d1={7: d1}), compra(t(10), 1, 100, 0))
+        self.assertEqual(len(malas), 1)
+
+    def test_la_cotizacion_con_retraso_se_compara_con_las_velas_de_esos_minutos(self):
+        # Yahoo se atrasa ~15 min: a las 10:30 la foto trae el precio de las 10:15 (la vela k=14 cierra en 1007,5).
+        ejecucion = compra(t(18, 9), 1, 1000, 0)
+        fotos = [foto(t(18, 10, 30), 9000, "1007.5")]
+        m1 = {7: velas_m1(t(18, 10), 60)}
+        sin_retraso = self.foto_mala(fotos, PreciosVelas({}, m1=m1), ejecucion)
+        con_retraso = self.foto_mala(fotos, PreciosVelas({}, m1=m1, retrasos={7: timedelta(minutes=15)}), ejecucion)
+        self.assertEqual(len(sin_retraso), 1)        # como crypto, sin retraso, esa foto sí estaría mal
+        self.assertEqual(con_retraso, [])
+
+
 class AnalisisTest(unittest.TestCase):
     ahora = t(20, 12)
 
