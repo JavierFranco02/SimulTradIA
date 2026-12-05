@@ -3,6 +3,8 @@
     campo = DateField(padre, "Desde")
     campo.obtener()        # -> datetime.date, o None si está vacío o mal escrito
     campo.establecer(date(2026, 10, 1))
+    campo.limpiar()        # lo deja vacío
+    campo.al_cambiar(accion)   # se llama al escribir, al elegir en el calendario y al limpiar
 
 Se puede escribir a mano (dd/mm/aaaa) o elegir en el calendario. El calendario es propio (`CalendarioEmergente`)
 y no el `DateEntry` de ttkbootstrap: ese no funciona dentro de una ventana modal (se abre, pero no deja elegir
@@ -243,6 +245,7 @@ class CalendarioEmergente(tk.Toplevel):
 class DateField(ttk.Frame):
     def __init__(self, parent, etiqueta: str):
         super().__init__(parent)
+        self._al_cambiar: Optional[Callable[[], None]] = None
         ttk.Label(self, text=etiqueta, font=Fonts.BODY).pack(anchor="w", pady=(Spacing.SM, 2))
         fila = ttk.Frame(self)
         fila.pack(fill="x")
@@ -252,7 +255,7 @@ class DateField(ttk.Frame):
         self._abierto: Optional[CalendarioEmergente] = None
         self._error = StatusMessage(self, fuente=Fonts.SMALL)
         self._error.pack(fill="x")
-        self._caja.bind("<KeyRelease>", lambda _evento: self._error.limpiar())
+        self._caja.bind("<KeyRelease>", lambda _evento: self._cambio())
 
     def _crear_boton_calendario(self, fila) -> None:
         """El botón del calendario, pegado a la caja y con su mismo fondo y borde, para que se lea como un solo
@@ -280,6 +283,19 @@ class DateField(ttk.Frame):
         self.establecer(dia)
         self._error.limpiar()
         self._caja.focus_set()
+        self._avisar()
+
+    def _cambio(self) -> None:
+        """El usuario escribió en la caja: el error ya no vale y se avisa a quien escuche."""
+        self._error.limpiar()
+        self._avisar()
+
+    def _avisar(self) -> None:
+        if self._al_cambiar:
+            self._al_cambiar()
+
+    def al_cambiar(self, accion: Callable[[], None]) -> None:
+        self._al_cambiar = accion
 
     def obtener(self) -> Optional[date]:
         try:
@@ -290,6 +306,11 @@ class DateField(ttk.Frame):
     def establecer(self, dia: date) -> None:
         self._caja.delete(0, "end")
         self._caja.insert(0, dia.strftime(FORMATO))
+
+    def limpiar(self) -> None:
+        self._caja.delete(0, "end")
+        self._error.limpiar()
+        self._avisar()
 
     def mostrar_error(self, texto: str) -> None:
         self._error.mostrar_error(texto)
