@@ -17,6 +17,7 @@ from simultradia.clients.yahoo_client import YahooCliente
 from simultradia.core.settings import PROJECT_ROOT
 from simultradia.ia.almacen import AlmacenModelos
 from simultradia.repositories.activo_repository import ActivoRepository
+from simultradia.repositories.actividad_repository import ActividadRepository
 from simultradia.repositories.backtesting_repository import BacktestingRepository
 from simultradia.repositories.cuenta_repository import CuentaRepository
 from simultradia.repositories.fuente_repository import FuenteRepository
@@ -33,6 +34,7 @@ from simultradia.services.backtesting_service import BacktestingService
 from simultradia.services.fuente_admin_service import FuenteAdminService
 from simultradia.services.grafico_service import GraficoService
 from simultradia.services.ingesta_service import IngestaService
+from simultradia.services.inicio_service import InicioService
 from simultradia.services.mercado_service import MercadoService
 from simultradia.services.modelo_volatilidad_service import ModeloVolatilidadService
 from simultradia.services.operar_service import OperarService
@@ -58,14 +60,19 @@ class Servicios:
     portafolio: PortafolioService
     replay: ReplayService
     backtesting: BacktestingService
+    inicio: InicioService
 
 
 def crear_servicios(db) -> Servicios:
     usuarios, activos, cuentas = UsuarioRepository(), ActivoRepository(), CuentaRepository()
     modelos, predicciones, almacen = ModeloIARepository(), PrediccionVolatilidadRepository(), AlmacenModelos(PROJECT_ROOT)
     precios, fuentes, posiciones = PrecioRepository(), FuenteRepository(), PosicionRepository()
+    ordenes = OrdenRepository()
     clientes = {cliente.NOMBRE: cliente for cliente in (BinanceCliente(), YahooCliente())}
     grafico = GraficoService(db, precios)
+    operar = OperarService(db, cuentas, posiciones, ordenes, activos, precios)
+    portafolio = PortafolioService(db, cuentas, posiciones, activos, SnapshotRepository())
+    volatilidad = PrediccionVolatilidadService(db, activos, precios, modelos, predicciones, almacen)
     return Servicios(
         usuario=UsuarioService(db, usuarios, cuentas),
         usuario_admin=UsuarioAdminService(db, usuarios),
@@ -74,11 +81,13 @@ def crear_servicios(db) -> Servicios:
         ingesta=IngestaService(db, activos, precios, fuentes, clientes),
         activo_admin=ActivoAdminService(db, activos, precios, fuentes, clientes),
         fuente_admin=FuenteAdminService(db, fuentes),
-        operar=OperarService(db, cuentas, posiciones, OrdenRepository(), activos, precios),
-        portafolio=PortafolioService(db, cuentas, posiciones, activos, SnapshotRepository()),
-        volatilidad=PrediccionVolatilidadService(db, activos, precios, modelos, predicciones, almacen),
+        operar=operar,
+        portafolio=portafolio,
+        volatilidad=volatilidad,
         modelo_volatilidad=ModeloVolatilidadService(db, activos, precios, modelos, almacen),
-        replay=ReplayService(db, cuentas, posiciones, OrdenRepository(), activos, precios,
+        replay=ReplayService(db, cuentas, posiciones, ordenes, activos, precios,
                              SesionReplayRepository(), grafico, clientes),
         backtesting=BacktestingService(db, activos, precios, BacktestingRepository()),
+        inicio=InicioService(db, portafolio, operar, volatilidad, activos, precios, usuarios, fuentes, ordenes,
+                             posiciones, ActividadRepository(), clientes),
     )
