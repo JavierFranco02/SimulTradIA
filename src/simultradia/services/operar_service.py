@@ -17,6 +17,9 @@ posiciones e historial.
 pueda mostrar el costo mientras el usuario escribe. El precio ya lo dejó el worker en la base: aquí no se llama
 a ninguna API externa.
 
+Cada venta deja en `operaciones_cerradas` el `motivo` con que se cerró (el TipoOrden: mercado, limite, stop_loss,
+take_profit).
+
 La cuenta opera en su moneda y no hay conversión: un activo que cotiza en otra moneda
 (p. ej. USDJPY=X en JPY) todavía no se puede operar.
 """
@@ -421,7 +424,7 @@ class OperarService:
             self._comprar(conn, cuenta, posicion, item.activo.id_activo, cantidad, estimacion, ahora,
                           stop_loss, take_profit)
         else:
-            self._vender(conn, cuenta, posicion, cantidad, estimacion, ahora)
+            self._vender(conn, cuenta, posicion, cantidad, estimacion, ahora, tipo)
         return self._registrar(conn, cuenta, item, lado, tipo, cantidad, estimacion, ahora, id_orden)
 
     def _preparar(self, item: ActivoCotizado, cuenta, posicion: Optional[Posicion], s: SolicitudOrden,
@@ -481,13 +484,14 @@ class OperarService:
         self._cuentas.actualizar_saldo(conn, cuenta.id_cuenta, estimacion.saldo_despues)
 
     def _vender(self, conn, cuenta: CuentaSimulada, posicion: Posicion, cantidad: Decimal,
-                estimacion: Estimacion, ahora: datetime) -> None:
+                estimacion: Estimacion, ahora: datetime, tipo: TipoOrden) -> None:
+        """`tipo` es cómo se vendió (mercado, límite, stop-loss, take-profit): queda en la operación cerrada."""
         resultado = aplicar_venta(posicion, cantidad, estimacion.precio, cuenta.comision_pct, ahora)
         if resultado.posicion is None:
             self._posiciones.borrar(conn, posicion.id_posicion)
         else:
             self._posiciones.actualizar(conn, resultado.posicion)
-        self._posiciones.insertar_operacion_cerrada(conn, resultado.operacion)
+        self._posiciones.insertar_operacion_cerrada(conn, replace(resultado.operacion, motivo=tipo.value))
         self._cuentas.actualizar_saldo(conn, cuenta.id_cuenta, estimacion.saldo_despues)
 
     def _registrar(self, conn, cuenta: CuentaSimulada, item: ActivoCotizado, lado: LadoOrden, tipo: TipoOrden,

@@ -18,3 +18,4 @@ class OperacionCerrada:
     cerrada_en: datetime
     id_operacion_cerrada: Optional[int] = None
     ticker: Optional[str] = None             # solo viene al leer el historial (Portafolio)
+    motivo: Optional[str] = None             # TipoOrden.value con el que se vendió; None en las anteriores a esta columna
