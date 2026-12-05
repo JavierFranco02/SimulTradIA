@@ -13,13 +13,17 @@ Una sola sección «inicio» (`iu/inicio/pantallas.py`) que elige la vista segú
 ## Decisiones
 - **Antigüedad por fuente, no por activo**: `cotizaciones_actuales.actualizado_en` se reescribe en cada pasada del worker aunque el mercado esté cerrado, así que por activo engaña. Por eso «Activos con problemas» solo lista: sin ninguna cotización, deshabilitado con posiciones abiertas y (solo cripto, que no cierra) velas de 1 h con más de 3 h de atraso.
 - No hay gráfico de usuarios por día: `ultimo_login_en` solo guarda el último acceso. Se muestran «entraron en 24 h», «sin entrar hace más de 30 días» y «registrados en 24 h».
-- Descartado: botones de acceso rápido (el menú ya los tiene), contraseñas temporales pendientes, cobertura por activo, órdenes/replays de TODOS como cifra suelta sin contexto.
+- **`ScrollFrame` conserva la posición**: recuerda hasta dónde bajó la persona (solo cuando ella se desplaza) y vuelve ahí cuando el contenido cambia de tamaño. Antes, cualquier refresco que volviera a armar una tarjeta mandaba la pantalla arriba.
+- Descartado: botones de acceso rápido, selector 24 h / 7 d / Todo en Inicio (eso es de Portafolio) (el menú ya los tiene), contraseñas temporales pendientes, cobertura por activo, órdenes/replays de TODOS como cifra suelta sin contexto.
 
 ## Pantalla usuario (`inicio_usuario_view.py`, `ScrollFrame`)
 - Título = saludo con la hora y el primer nombre; subtítulo «Precios actualizados hace…».
-- Fila 1: tarjeta del patrimonio (cifra grande, resultado de 24 h, `EquityChart` con el selector 24 h / 7 d / Todo DENTRO de la tarjeta) y «Cómo está repartido tu dinero» (`BarraApilada` + filas saldo/tipos, resultado sin vender/ya vendido).
-- «Mis posiciones»: `DataTable` de 6 filas fijas con fila Total; sin posiciones, texto + «Ir a Mercado ▸». Debajo, dos tarjetas iguales: «Mañana en tus activos» (`Medidor` con marca en 1×, nivel en `titulo_nivel`; mensajes si no hay posiciones, modelo o predicción) y «Mercado hoy» (3 que suben y 3 que bajan, `Sparkline` de 24 velas de 1 h).
-- Componentes nuevos: `Sparkline` y `BarraApilada` (Canvas, `iu/components`). Textos puros en `iu/inicio/textos.py`.
+- Fila 1: patrimonio (cifra grande, resultado de 24 h y línea de las últimas 24 h) y «Cómo está repartido tu dinero» (anillo + lista con valor y %, y «Resultado sin vender / ya vendido»). Los gráficos son `FigureView` de matplotlib con las funciones de `iu/inicio/graficos.py` (puras, sin Tk); su alto/ancho se fija con `pack_propagate(False)` para que el lienzo no ensanche la tarjeta. **La línea de patrimonio NO es el `EquityChart` de Portafolio**: solo 24 h, sin selector ni panel de caída; relleno verde/rojo contra el patrimonio de hace 24 h y los huecos de datos (worker apagado) punteados.
+- «Mercado hoy»: seis tarjetas (`Card` + `Sparkline` de 24 velas de 1 h), arriba las que suben y abajo las que bajan, ENCIMA de «Mis posiciones».
+- «Mis posiciones»: `DataTable` de 6 filas con Activo, Valor, P&L, P&L % y Stop-loss (la tabla completa está en Operar). Los TOTALES van en una franja `MetricGrid` debajo de la tabla, fuera de ella: siempre se ven aunque la tabla tenga scroll. Sin posiciones: texto + «Ir a Mercado ▸».
+- «Mañana en tus activos» a todo el ancho, en bloques de 3 por fila (`Medidor` con marca en 1×).
+- Tabla/«sin posiciones» solo se re-empaquetan cuando cambia el estado (re-empaquetar una pieza la manda al final del contenedor).
+- Componentes: `Sparkline` solo para mini-gráficos de tendencia; `BarraApilada` la usa el admin. Textos puros en `iu/inicio/textos.py`.
 
 ## Pantalla admin (`inicio_admin_view.py`, `ScrollFrame`)
 - Cuatro indicadores (Worker, Fuentes de datos, Modelo de IA, Usuarios; el worker detenido explica qué deja de funcionar). Filas de dos tarjetas iguales: Fuentes (tabla con «Debería ser» = ritmo del cliente) | ¿Sigue sirviendo el modelo? (prueba contra vivo + veredicto), y Activos con problemas (si no hay: «Todo en orden») | Almacenamiento. Abajo, «Uso del simulador · últimas 24 h» a todo el ancho en tres columnas (usuarios, órdenes por tipo y rechazos, activos más operados + replays y backtests).
