@@ -6,7 +6,7 @@ Python puro (sin BD, sin tkinter, sin red). Dinero con Decimal. Las métricas de
 Operación cerrada = una VENTA (total o parcial). "Ganadora" = ganancia realizada mayor que 0.
 """
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import List, Optional, Sequence
 
@@ -47,25 +47,25 @@ class CambioPeriodo:
     porcentaje: Decimal
 
 
-def cambio_en_periodo(puntos: Sequence[SnapshotPortafolio], horas: Optional[int]) -> Optional[CambioPeriodo]:
-    """Cuánto cambió el patrimonio en las últimas `horas` (contadas desde el último punto de la curva).
-    Se compara con el último punto que ya existía al empezar el periodo; si la curva no llega tan atrás
-    (cuenta nueva) devuelve None: mejor «—» que un número de un periodo más corto. `horas=None`: desde el
-    primer punto. Como no se meten ni sacan fondos, la diferencia de patrimonio ES la ganancia."""
-    if len(puntos) < 2:
+def cambio_en_periodo(puntos: Sequence[SnapshotPortafolio], horas: Optional[int], ahora: datetime,
+                      patrimonio_actual: Decimal) -> Optional[CambioPeriodo]:
+    """Cuánto cambió el patrimonio en las últimas `horas`: el de AHORA contra el de la última foto anterior al
+    inicio del periodo. Si la curva no llega tan atrás (cuenta nueva) devuelve None: mejor «—» que un número de
+    un periodo más corto. `horas=None`: contra la primera foto. Como no se meten ni sacan fondos, la diferencia
+    de patrimonio ES la ganancia."""
+    if not puntos:
         return None
-    final = puntos[-1]
     if horas is None:
         base = puntos[0]
     else:
-        corte = final.momento - timedelta(hours=horas)
+        corte = ahora - timedelta(hours=horas)
         anteriores = [p for p in puntos if p.momento <= corte]
         if not anteriores:
             return None
         base = anteriores[-1]
     if base.patrimonio_total <= 0:
         return None
-    ganancia = final.patrimonio_total - base.patrimonio_total
+    ganancia = patrimonio_actual - base.patrimonio_total
     return CambioPeriodo(ganancia, (ganancia / base.patrimonio_total * _CIEN).quantize(
         _PORCENTAJE, rounding=ROUND_HALF_UP))
 

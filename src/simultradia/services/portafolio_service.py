@@ -2,12 +2,11 @@
 
 - La CURVA se arma con las fotos guardadas (`snapshots_portafolio`, una por minuto). Si la primera foto es
   posterior a la creación de la cuenta, la curva arranca con el capital inicial en ese momento.
-- Fotos: `guardar_snapshots` lo llama el worker cada minuto (sin actor) para todas las cuentas, y
-  `obtener_portafolio` guarda además la del minuto actual al abrir la pantalla: así la curva tiene puntos
-  aunque el worker esté apagado (con el worker apagado los precios no cambian, solo las operaciones).
+- Fotos: SOLO las guarda el worker (`guardar_snapshots`, cada minuto, sin actor, para todas las cuentas).
+  `obtener_portafolio` únicamente lee: no escribe nada. Con el worker apagado la curva se queda en su última foto.
 - Compactación: lo que tiene más de 7 días se reduce a UNA foto por hora (la última), para que la tabla no crezca sin límite.
 - Las posiciones sin precio se valoran a lo que costaron (igual que Operar).
-- RENDIMIENTO por periodo (24 h, 7 d, 30 d) sale de la curva; «desde el inicio» sale del capital inicial.
+- RENDIMIENTO por periodo (24 h, 7 d, 30 d): el patrimonio de ahora contra la última foto anterior al periodo; «desde el inicio» sale del capital inicial.
 - POR ACTIVO: junta las operaciones cerradas y la posición abierta de cada activo que se haya comprado.
 - Solo para usuarios que operan: el administrador no tiene cuenta simulada.
 
@@ -127,10 +126,6 @@ class PortafolioService:
             cerradas = self._posiciones.listar_operaciones_cerradas(conn, cuenta.id_cuenta)
             valor, pnl_no_realizado, detalle = self._valorar(posiciones, items)
             patrimonio = redondear_dinero(cuenta.saldo_disponible + valor)
-            # La foto del minuto actual se guarda al abrir (y en cada refresco: se reescribe la misma fila),
-            # así la curva termina siempre en "ahora" y avanza aunque el worker esté apagado.
-            self._snapshots.guardar(conn, SnapshotPortafolio(
-                cuenta.id_cuenta, _minuto(ahora), cuenta.saldo_disponible, valor, patrimonio))
             guardadas = self._snapshots.listar(conn, cuenta.id_cuenta)
 
         puntos = self._curva(cuenta, guardadas)
@@ -143,7 +138,7 @@ class PortafolioService:
                            for p, ticker, v, g in detalle), key=lambda x: -x.valor)
         rentabilidad = rentabilidad_pct(patrimonio, cuenta.capital_inicial)
         rendimientos: Dict[str, Optional[CambioPeriodo]] = {
-            clave: cambio_en_periodo(puntos, horas) for clave, horas in _PERIODOS}
+            clave: cambio_en_periodo(puntos, horas, ahora, patrimonio) for clave, horas in _PERIODOS}
         rendimientos["total"] = CambioPeriodo(patrimonio - cuenta.capital_inicial, rentabilidad)
         return ResumenPortafolio(
             moneda=cuenta.moneda, capital_inicial=cuenta.capital_inicial, patrimonio=patrimonio,

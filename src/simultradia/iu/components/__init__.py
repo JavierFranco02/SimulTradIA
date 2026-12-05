@@ -10,7 +10,7 @@ from simultradia.iu.components.card import Card
 from simultradia.iu.components.data_table import DataTable
 from simultradia.iu.components.date_field import DateField
 from simultradia.iu.components.dialog import Dialogo
-from simultradia.iu.components.distribution_bar import DistribucionBar
+from simultradia.iu.components.distribution_chart import DistribucionChart
 from simultradia.iu.components.figure_view import FigureView
 from simultradia.iu.components.equity_chart import EquityChart
 from simultradia.iu.components.form_field import FormField
@@ -32,7 +32,7 @@ __all__ = [
     "DataTable",
     "DateField",
     "Dialogo",
-    "DistribucionBar",
+    "DistribucionChart",
     "FigureView",
     "EquityChart",
     "FormField",

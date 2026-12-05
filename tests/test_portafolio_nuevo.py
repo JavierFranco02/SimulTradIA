@@ -25,17 +25,18 @@ def op(ganancia, ticker="BTC/USDT", dias_atras=1, abierta_horas=5):
 
 
 class CambioPeriodoPruebas(unittest.TestCase):
-    def test_24_horas(self):
-        c = cambio_en_periodo([punto(48, 1000), punto(25, 1100), punto(0, 1210)], 24)
+    def test_24_horas_contra_el_patrimonio_de_ahora(self):
+        c = cambio_en_periodo([punto(48, 1000), punto(25, 1100), punto(1, 1200)], 24, AHORA, Decimal(1210))
         self.assertEqual(c.ganancia, Decimal(110))
         self.assertEqual(c.porcentaje, Decimal("10.0000"))
 
     def test_sin_historial_suficiente(self):
-        self.assertIsNone(cambio_en_periodo([punto(2, 1000), punto(0, 1010)], 24))
-        self.assertIsNone(cambio_en_periodo([punto(0, 1000)], None))
+        self.assertIsNone(cambio_en_periodo([punto(2, 1000), punto(0, 1010)], 24, AHORA, Decimal(1010)))
+        self.assertIsNone(cambio_en_periodo([], None, AHORA, Decimal(1000)))
 
     def test_desde_el_inicio(self):
-        self.assertEqual(cambio_en_periodo([punto(5, 1000), punto(0, 900)], None).ganancia, Decimal(-100))
+        self.assertEqual(cambio_en_periodo([punto(5, 1000), punto(0, 900)], None, AHORA, Decimal(900)).ganancia,
+                         Decimal(-100))
 
 
 class RachaPruebas(unittest.TestCase):

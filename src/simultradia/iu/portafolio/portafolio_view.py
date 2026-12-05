@@ -1,9 +1,9 @@
 """Portafolio: cómo le va a la cuenta simulada. Tres pestañas:
 
-  - Resumen: una tarjeta con siete cifras (patrimonio, últimas 24 h, rentabilidad, saldo, en posiciones, P&L no
+  - Resumen: siete tarjetas, una por cifra (patrimonio, últimas 24 h, rentabilidad, saldo, en posiciones, P&L no
     realizado y realizado); debajo, a la izquierda, «Evolución del patrimonio» (curva y caída desde el máximo; selector
     1 día / 1 sem / 1 mes / Todo) y, a la derecha, las tablas «Riesgo» y «Operaciones»; abajo, la distribución del
-    patrimonio por activo (los más grandes y «Otros») y el rendimiento por periodo. Todo en un marco que se desplaza.
+    patrimonio por activo (anillo + lista, los más grandes y «Otros») y el rendimiento por periodo. Todo en un marco que se desplaza.
   - Por activo: mejor y peor activo, cuántos se operaron y cuántos tienen posición abierta, y una fila por activo.
   - Operaciones cerradas: filtros (activo, resultado, fechas), cifras de lo filtrado y cada venta con su duración,
     motivo, comisiones y ganancia (de la más nueva a la más vieja).
@@ -20,7 +20,7 @@ import ttkbootstrap as ttk
 from simultradia.analisis.metricas import DIAS_MINIMOS
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import (
-    ActionButton, Card, DataTable, DateField, DistribucionBar, EquityChart, ScrollFrame, SelectField)
+    ActionButton, Card, DataTable, DateField, DistribucionChart, EquityChart, ScrollFrame, SelectField)
 from simultradia.iu.formato import dinero, duracion, fecha_hora, porcentaje, precio, unidades
 from simultradia.iu.portafolio import textos
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Palette, Spacing, texto_normal
@@ -45,9 +45,9 @@ _COLUMNAS_METRICAS = (
     ("valor", "Valor", 170, "e"),
 )
 _COLUMNAS_PERIODOS = (
-    ("periodo", "Periodo", 150, "w"),
-    ("ganancia", "Ganancia", 150, "e"),
-    ("pct", "%", 100, "e"),
+    ("periodo", "Periodo", 130, "w"),
+    ("ganancia", "Ganancia", 130, "e"),
+    ("pct", "%", 90, "e"),
 )
 _COLUMNAS_ACTIVOS = (
     ("activo", "Activo", 120, "w"),
@@ -103,19 +103,19 @@ class PortafolioView(PanelView):
     # ------------------------------------------------------------- armado
     @staticmethod
     def _franja(padre, cifras) -> Tuple[Dict[str, ttk.Label], Dict[str, ttk.Label]]:
-        """Una tarjeta con cifras en fila: rótulo pequeño, valor y una línea de apoyo. Devuelve (valores, apoyos)."""
-        tarjeta = Card(padre)
-        tarjeta.pack(fill="x", pady=(0, Spacing.MD))
+        """Una fila de tarjetas, una por cifra: rótulo pequeño, valor y una línea de apoyo. Devuelve (valores, apoyos)."""
+        fila = ttk.Frame(padre)
+        fila.pack(fill="x", pady=(0, Spacing.MD))
         valores: Dict[str, ttk.Label] = {}
         apoyos: Dict[str, ttk.Label] = {}
         for columna, (clave, titulo) in enumerate(cifras):
-            tarjeta.cuerpo.columnconfigure(columna, weight=1, uniform="cifra")
-            bloque = ttk.Frame(tarjeta.cuerpo)
-            bloque.grid(row=0, column=columna, sticky="nw", padx=(0, Spacing.SM))
-            ttk.Label(bloque, text=titulo.upper(), font=Fonts.SMALL).pack(anchor="w")
-            valores[clave] = ttk.Label(bloque, text="—", font=Fonts.VALUE)
+            fila.columnconfigure(columna, weight=1, uniform="cifra")
+            tarjeta = Card(fila, padding=Spacing.SM)
+            tarjeta.grid(row=0, column=columna, sticky="nsew", padx=(0 if columna == 0 else Spacing.SM, 0))
+            ttk.Label(tarjeta.cuerpo, text=titulo.upper(), font=Fonts.SMALL).pack(anchor="w")
+            valores[clave] = ttk.Label(tarjeta.cuerpo, text="—", font=Fonts.VALUE)
             valores[clave].pack(anchor="w")
-            apoyos[clave] = ttk.Label(bloque, text="", font=Fonts.SMALL)
+            apoyos[clave] = ttk.Label(tarjeta.cuerpo, text="", font=Fonts.SMALL)
             apoyos[clave].pack(anchor="w")
         return valores, apoyos
 
@@ -159,13 +159,13 @@ class PortafolioView(PanelView):
 
         abajo = ttk.Frame(c)
         abajo.pack(fill="x", pady=(Spacing.MD, 0))
-        abajo.columnconfigure(0, weight=1, uniform="inferior")
-        abajo.columnconfigure(1, weight=1, uniform="inferior")
+        abajo.columnconfigure(0, weight=3)      # la distribución necesita más ancho (anillo + lista)
+        abajo.columnconfigure(1, weight=2)
         tarjeta = Card(abajo)
         tarjeta.grid(row=0, column=0, sticky="nsew", padx=(0, Spacing.SM))
         ttk.Label(tarjeta.cuerpo, text="Distribución del patrimonio", font=Fonts.VALUE).pack(
             anchor="w", pady=(0, Spacing.SM))
-        self._distribucion = DistribucionBar(tarjeta.cuerpo)
+        self._distribucion = DistribucionChart(tarjeta.cuerpo)
         self._distribucion.pack(fill="x")
         tarjeta = Card(abajo)
         tarjeta.grid(row=0, column=1, sticky="nsew", padx=(Spacing.SM, 0))
@@ -213,7 +213,7 @@ class PortafolioView(PanelView):
             (clave, (nombre, valor), "") for clave, nombre, valor in self._metricas_riesgo(r)])
         self._tabla_estadisticas.establecer_filas([
             (clave, (nombre, valor), "") for clave, nombre, valor in self._metricas_operaciones(r)])
-        self._distribucion.establecer(self._tramos_distribucion(r))
+        self._distribucion.establecer(self._tramos_distribucion(r), "Patrimonio", dinero(r.patrimonio, r.moneda))
         self._tabla_periodos.establecer_filas(self._filas_periodos(r))
         self._mostrar_por_activo(r)
 
