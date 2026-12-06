@@ -1,4 +1,4 @@
-"""Reglas puras de Portafolio: rentabilidad, exposición y estadísticas de las operaciones cerradas.
+"""Reglas puras de Portafolio: rentabilidad, exposición, cambio por periodo y estadísticas de las operaciones cerradas.
 
 Python puro (sin BD, sin tkinter, sin red). Dinero con Decimal. Las métricas de la curva de capital
 (caída máxima, volatilidad, Sharpe) están en `analisis/metricas.py`.
@@ -6,10 +6,12 @@ Python puro (sin BD, sin tkinter, sin red). Dinero con Decimal. Las métricas de
 Operación cerrada = una VENTA (total o parcial). "Ganadora" = ganancia realizada mayor que 0.
 """
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import List, Optional, Sequence
 
 from simultradia.domain.entities.operacion_cerrada_entity import OperacionCerrada
+from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
 from simultradia.domain.reglas.operaciones import redondear_dinero
 
 _CIEN = Decimal(100)
@@ -37,6 +39,47 @@ def ganancia_pct(operacion: OperacionCerrada) -> Decimal:
     if costo <= 0:
         return Decimal(0)
     return (operacion.ganancia_realizada / costo * _CIEN).quantize(_PORCENTAJE, rounding=ROUND_HALF_UP)
+
+
+@dataclass(frozen=True)
+class CambioPeriodo:
+    ganancia: Decimal
+    porcentaje: Decimal
+
+
+def cambio_en_periodo(puntos: Sequence[SnapshotPortafolio], horas: Optional[int], ahora: datetime,
+                      patrimonio_actual: Decimal) -> Optional[CambioPeriodo]:
+    """Cuánto cambió el patrimonio en las últimas `horas`: el de AHORA contra el de la última foto anterior al
+    inicio del periodo. Si la curva no llega tan atrás (cuenta nueva) devuelve None: mejor «—» que un número de
+    un periodo más corto. `horas=None`: contra la primera foto. Como no se meten ni sacan fondos, la diferencia
+    de patrimonio ES la ganancia."""
+    if not puntos:
+        return None
+    if horas is None:
+        base = puntos[0]
+    else:
+        corte = ahora - timedelta(hours=horas)
+        anteriores = [p for p in puntos if p.momento <= corte]
+        if not anteriores:
+            return None
+        base = anteriores[-1]
+    if base.patrimonio_total <= 0:
+        return None
+    ganancia = patrimonio_actual - base.patrimonio_total
+    return CambioPeriodo(ganancia, (ganancia / base.patrimonio_total * _CIEN).quantize(
+        _PORCENTAJE, rounding=ROUND_HALF_UP))
+
+
+def racha_actual(operaciones: Sequence[OperacionCerrada]) -> int:
+    """Operaciones seguidas con el mismo resultado, contando desde la MÁS NUEVA (la lista viene así):
+    positivo = ganadoras, negativo = perdedoras, 0 = sin operaciones o la última dio exactamente 0."""
+    racha = 0
+    for o in operaciones:
+        signo = 1 if o.ganancia_realizada > 0 else -1 if o.ganancia_realizada < 0 else 0
+        if signo == 0 or (racha != 0 and (signo > 0) != (racha > 0)):
+            break
+        racha += signo
+    return racha
 
 
 @dataclass(frozen=True)
