@@ -2,8 +2,8 @@
 
   - Resumen: siete tarjetas, una por cifra (patrimonio, últimas 24 h, rentabilidad, saldo, en posiciones, P&L no
     realizado y realizado); debajo, a la izquierda, «Evolución del patrimonio» (curva y caída desde el máximo; selector
-    1 día / 1 sem / 1 mes / Todo) y, a la derecha, las tablas «Riesgo» y «Operaciones»; abajo, la distribución del
-    patrimonio por activo (anillo + lista, los más grandes y «Otros») y el rendimiento por periodo. Todo en un marco que se desplaza.
+    1 día / 1 sem / 1 mes / Todo), todo dentro de una tarjeta, y, a la derecha, otra tarjeta con las tablas «Riesgo» y «Operaciones»; abajo, la distribución del
+    patrimonio por activo (anillo + barras, los más grandes y «Otros») y el rendimiento por periodo. Todo en un marco que se desplaza.
   - Por activo: mejor y peor activo, cuántos se operaron y cuántos tienen posición abierta, y una fila por activo.
   - Operaciones cerradas: filtros (activo, resultado, fechas), cifras de lo filtrado y cada venta con su duración,
     motivo, comisiones y ganancia (de la más nueva a la más vieja).
@@ -20,15 +20,17 @@ import ttkbootstrap as ttk
 from simultradia.analisis.metricas import DIAS_MINIMOS
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import (
-    ActionButton, Card, DataTable, DateField, DistribucionChart, EquityChart, ScrollFrame, SelectField)
+    ActionButton, Card, DataTable, DateField, EquityChart, FigureView, ScrollFrame, SelectField)
 from simultradia.iu.formato import dinero, duracion, fecha_hora, porcentaje, precio, unidades
 from simultradia.iu.portafolio import textos
+from simultradia.iu.portafolio.graficos import dibujar_distribucion
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Palette, Spacing, texto_normal
 from simultradia.services.portafolio_service import ResumenPortafolio
 
 _RANGOS = (("1 día", 24), ("1 sem", 168), ("1 mes", 720), ("Todo", None))     # texto del botón -> horas a mostrar
 _RANGO_INICIAL = "1 día"
 _ALTO_GRAFICO = 330
+_ALTO_DISTRIBUCION = 230
 _MENSAJE_SIN_HISTORIAL = "Aún no hay historial del patrimonio.\nDeja correr el worker unos minutos."
 _ACTIVOS_VISIBLES = 5       # activos que salen uno por uno en la distribución; el resto se junta en «Otros»
 _COLORES_ACTIVOS = (Palette.EMA, Palette.SMA, Palette.BOLLINGER, Palette.RSI, Palette.CALMA)
@@ -85,6 +87,8 @@ class PortafolioView(PanelView):
     def __init__(self, parent):
         super().__init__(parent, padding=Spacing.MD)
         self._moneda = "USD"
+        self._ultima_distribucion = None    # lo último que se dibujó: si no cambió, no se redibuja
+        self._redibujo_pendiente = False
         self._operaciones: list = []        # todas las operaciones cerradas; los filtros deciden cuáles se ven
         ttk.Label(self, text="Portafolio", font=Fonts.HEADING).pack(anchor="w", pady=(0, Spacing.SM))
 
@@ -127,9 +131,10 @@ class PortafolioView(PanelView):
 
         cuerpo = ttk.Frame(c)
         cuerpo.pack(fill="x")
-        # Derecha: dos tablas chicas apiladas (cada una con su título), de tamaño fijo.
-        derecha = ttk.Frame(cuerpo)
-        derecha.pack(side="right", fill="y", padx=(Spacing.MD, 0))
+        # Derecha: una tarjeta con las dos tablas apiladas (cada una con su título), de tamaño fijo.
+        tarjeta_tablas = Card(cuerpo)
+        tarjeta_tablas.pack(side="right", fill="y", padx=(Spacing.MD, 0))
+        derecha = tarjeta_tablas.cuerpo
         ttk.Label(derecha, text="Riesgo", font=Fonts.VALUE).pack(anchor="w", pady=(0, Spacing.XS))
         self._tabla_riesgo = DataTable(derecha, _COLUMNAS_METRICAS, alto=5)
         self._tabla_riesgo.pack(fill="x")
@@ -140,8 +145,9 @@ class PortafolioView(PanelView):
         self._tabla_estadisticas = DataTable(derecha, _COLUMNAS_METRICAS, alto=9)
         self._tabla_estadisticas.pack(fill="x")
 
-        izquierda = ttk.Frame(cuerpo)
-        izquierda.pack(side="left", fill="both", expand=True)
+        tarjeta_grafico = Card(cuerpo)       # el título, el selector de rango y la curva van en la misma tarjeta
+        tarjeta_grafico.pack(side="left", fill="both", expand=True)
+        izquierda = tarjeta_grafico.cuerpo
         barra = ttk.Frame(izquierda)
         barra.pack(fill="x")
         ttk.Label(barra, text="Evolución del patrimonio", font=Fonts.VALUE).pack(side="left")
@@ -165,8 +171,9 @@ class PortafolioView(PanelView):
         tarjeta.grid(row=0, column=0, sticky="nsew", padx=(0, Spacing.SM))
         ttk.Label(tarjeta.cuerpo, text="Distribución del patrimonio", font=Fonts.VALUE).pack(
             anchor="w", pady=(0, Spacing.SM))
-        self._distribucion = DistribucionChart(tarjeta.cuerpo)
+        self._distribucion = FigureView(tarjeta.cuerpo, dibujar_distribucion, alto=_ALTO_DISTRIBUCION)
         self._distribucion.pack(fill="x")
+        self._distribucion.bind("<Configure>", self._al_redimensionar_distribucion)
         tarjeta = Card(abajo)
         tarjeta.grid(row=0, column=1, sticky="nsew", padx=(Spacing.SM, 0))
         ttk.Label(tarjeta.cuerpo, text="Rendimiento por periodo", font=Fonts.VALUE).pack(
@@ -213,7 +220,10 @@ class PortafolioView(PanelView):
             (clave, (nombre, valor), "") for clave, nombre, valor in self._metricas_riesgo(r)])
         self._tabla_estadisticas.establecer_filas([
             (clave, (nombre, valor), "") for clave, nombre, valor in self._metricas_operaciones(r)])
-        self._distribucion.establecer(self._tramos_distribucion(r), "Patrimonio", dinero(r.patrimonio, r.moneda))
+        distribucion = (self._tramos_distribucion(r), dinero(r.patrimonio, r.moneda))
+        if distribucion != self._ultima_distribucion:
+            self._ultima_distribucion = distribucion
+            self._distribucion.mostrar(distribucion[0], "Patrimonio", distribucion[1])
         self._tabla_periodos.establecer_filas(self._filas_periodos(r))
         self._mostrar_por_activo(r)
 
@@ -320,6 +330,19 @@ class PortafolioView(PanelView):
               porcentaje(i.ganancia_pct, con_signo=True)),
              _etiqueta(i.operacion.ganancia_realizada))
             for i in filtradas])
+
+    def _al_redimensionar_distribucion(self, _evento) -> None:
+        """El gráfico reparte su espacio en píxeles: al cambiar el tamaño de la ventana se vuelve a dibujar (una vez,
+        un instante después de que el usuario deje de arrastrar)."""
+        if not self._redibujo_pendiente:
+            self._redibujo_pendiente = True
+            self.programar(150, self._redibujar_distribucion)
+
+    def _redibujar_distribucion(self) -> None:
+        self._redibujo_pendiente = False
+        if self._ultima_distribucion is not None:
+            tramos, centro = self._ultima_distribucion
+            self._distribucion.mostrar(tramos, "Patrimonio", centro)
 
     def _limpiar_filtros(self) -> None:
         """Deja todos los filtros en «sin filtro» (limpiar las fechas ya vuelve a filtrar; el último llamado asienta la tabla)."""
