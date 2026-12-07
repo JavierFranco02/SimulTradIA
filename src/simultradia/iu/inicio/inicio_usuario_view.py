@@ -8,10 +8,8 @@ las órdenes viven en Operar).
 Vista pasiva: InicioUsuarioController le entrega el resumen. Todo va en un `ScrollFrame`.
 """
 from datetime import datetime
-from decimal import Decimal
 from typing import Callable, Optional
 
-import tkinter as tk
 import ttkbootstrap as ttk
 
 from simultradia.domain.entities.resumen_inicio_entity import ResumenInicioUsuario
@@ -22,11 +20,12 @@ from simultradia.iu.components import (
 from simultradia.iu.formato import dinero, hace, porcentaje, precio
 from simultradia.iu.ia import textos as textos_ia
 from simultradia.iu.inicio import textos
-from simultradia.iu.inicio.graficos import colores_reparto, dibujar_patrimonio_24h, dibujar_reparto
+from simultradia.iu.inicio.graficos import dibujar_patrimonio_24h, tramos_reparto
+from simultradia.iu.portafolio.graficos import dibujar_distribucion
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Palette, Spacing
 
 _ALTO_GRAFICO = 220
-_LADO_ANILLO = 150
+_ALTO_DISTRIBUCION = 200
 _FILAS_TABLA = 6                   # filas de posiciones que se ven (más de eso, se recorre; los totales no se mueven)
 _ESTILO_NIVEL = {N.BAJA: Colors.INFO, N.NORMAL: Colors.PRIMARY, N.ALTA: Colors.WARNING}
 _COLOR_NIVEL = {N.BAJA: Palette.CALMA, N.NORMAL: Palette.EMA, N.ALTA: Palette.ALERTA}
@@ -60,8 +59,8 @@ class InicioUsuarioView(PanelView):
         self._tabla_visible: Optional[bool] = None       # None = todavía no se decidió qué mostrar
         # Cada bloque guarda una «clave» de su estructura (qué filas o tarjetas tiene). Con la misma clave solo se
         # cambian textos y colores; si cambia, se vuelve a armar. Así los refrescos no hacen parpadear la pantalla.
-        self._clave_reparto: Optional[tuple] = None
-        self._widgets_reparto: list = []              # por grupo: (punto de color, nombre, monto, porcentaje)
+        self._ultima_distribucion: Optional[tuple] = None    # lo último que se dibujó en el anillo del reparto
+        self._redibujo_pendiente = False
         self._clave_mercado: Optional[tuple] = None
         self._tarjetas_mercado: dict = {}             # id del activo -> (etiqueta de la variación, sparkline)
         self._clave_ia: Optional[tuple] = None
@@ -96,15 +95,11 @@ class InicioUsuarioView(PanelView):
         tarjeta_reparto.grid(row=0, column=1, sticky="nsew")
         r = tarjeta_reparto.cuerpo
         ttk.Label(r, text="Cómo está repartido tu dinero", font=Fonts.VALUE).pack(anchor="w")
-        cuerpo_reparto = ttk.Frame(r)
-        cuerpo_reparto.pack(fill="x", pady=(Spacing.SM, 0))
-        marco_anillo = ttk.Frame(cuerpo_reparto, width=_LADO_ANILLO, height=_LADO_ANILLO)
-        marco_anillo.pack(side="left", anchor="n")
-        marco_anillo.pack_propagate(False)
-        self._anillo = FigureView(marco_anillo, dibujar_reparto)
-        self._anillo.pack(fill="both", expand=True)
-        self._filas_reparto = ttk.Frame(cuerpo_reparto)
-        self._filas_reparto.pack(side="left", fill="x", expand=True, padx=(Spacing.MD, 0))
+        self._distribucion = FigureView(r, dibujar_distribucion)       # el anillo de Portafolio, en su modo resumido
+        self._distribucion.pack(fill="x", pady=(Spacing.SM, 0))
+        self._distribucion.pack_propagate(False)        # el lienzo se ajusta a este tamaño, no al revés
+        self._distribucion.configure(height=_ALTO_DISTRIBUCION)
+        self._distribucion.bind("<Configure>", self._al_redimensionar_distribucion)
         self._metricas_reparto = MetricGrid(r, columnas=2)
         self._metricas_reparto.pack(fill="x", pady=(Spacing.SM, 0))
 
@@ -180,37 +175,25 @@ class InicioUsuarioView(PanelView):
 
     # --------------------------------------------------------------- interno
     def _mostrar_reparto(self, r: ResumenInicioUsuario) -> None:
-        invertido = sum((g.porcentaje for g in r.reparto if g.tipo is not None), Decimal(0))
-        self._anillo.mostrar(r.reparto, "%d %%" % round(invertido), "invertido")
-        clave = tuple(g.tipo for g in r.reparto)
-        if clave != self._clave_reparto:
-            for hijo in self._filas_reparto.winfo_children():
-                hijo.destroy()
-            self._widgets_reparto = [self._crear_fila_reparto() for _ in r.reparto]
-            self._clave_reparto = clave
-        for (punto, nombre, monto, porcentaje_), grupo, color in zip(self._widgets_reparto, r.reparto,
-                                                                      colores_reparto(r.reparto)):
-            punto.configure(background=color)
-            nombre.configure(text=textos.etiqueta_reparto(grupo.tipo, grupo.posiciones))
-            monto.configure(text=dinero(grupo.valor, r.moneda))
-            porcentaje_.configure(text=porcentaje(grupo.porcentaje))
+        distribucion = (tramos_reparto(r.reparto, r.moneda), "Patrimonio", dinero(r.patrimonio, r.moneda), True)
+        if distribucion != self._ultima_distribucion:          # si no cambió, no se redibuja
+            self._ultima_distribucion = distribucion
+            self._distribucion.mostrar(*distribucion)
         self._metricas_reparto.establecer([
             ("Resultado sin vender", dinero(r.pnl_no_realizado, r.moneda, con_signo=True), _color(r.pnl_no_realizado)),
             ("Resultado ya vendido", dinero(r.pnl_realizado, r.moneda, con_signo=True), _color(r.pnl_realizado))])
 
-    def _crear_fila_reparto(self):
-        fila = ttk.Frame(self._filas_reparto)
-        fila.pack(fill="x", pady=2)
-        fila.columnconfigure(1, weight=1)
-        punto = tk.Frame(fila, width=10, height=10)
-        punto.grid(row=0, column=0, rowspan=2, padx=(0, Spacing.SM))
-        nombre = ttk.Label(fila, text="", font=Fonts.BODY)
-        nombre.grid(row=0, column=1, sticky="w")
-        monto = ttk.Label(fila, text="", font=Fonts.SMALL)
-        monto.grid(row=1, column=1, sticky="w")
-        porcentaje_ = ttk.Label(fila, text="", font=Fonts.VALUE)
-        porcentaje_.grid(row=0, column=2, rowspan=2, sticky="e", padx=(Spacing.SM, 0))
-        return punto, nombre, monto, porcentaje_
+    def _al_redimensionar_distribucion(self, _evento) -> None:
+        """El anillo reparte su espacio en píxeles: al cambiar el tamaño de la ventana se vuelve a dibujar (una vez,
+        un instante después de que el usuario deje de arrastrar)."""
+        if not self._redibujo_pendiente:
+            self._redibujo_pendiente = True
+            self.programar(150, self._redibujar_distribucion)
+
+    def _redibujar_distribucion(self) -> None:
+        self._redibujo_pendiente = False
+        if self._ultima_distribucion is not None:
+            self._distribucion.mostrar(*self._ultima_distribucion)
 
     def _mostrar_mercado(self, r: ResumenInicioUsuario) -> None:
         grupos = ([m for m in r.mercado if m.variacion_pct >= 0][:3], [m for m in r.mercado if m.variacion_pct < 0][:3])

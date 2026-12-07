@@ -47,18 +47,18 @@ class PatrimonioTest(unittest.TestCase):
 
 
 class RepartoTest(unittest.TestCase):
-    def test_anillo_y_colores(self):
+    def test_tramos_para_el_anillo_de_portafolio(self):
         grupos = [GrupoReparto(None, 0, Decimal(6000), Decimal(60)),
                   GrupoReparto(TipoActivo.CRIPTO, 1, Decimal(3000), Decimal(30)),
                   GrupoReparto(TipoActivo.ACCION, 2, Decimal(1000), Decimal(10))]
-        colores = graficos.colores_reparto(grupos)
-        self.assertEqual(len(set(colores)), 3)
-        self.assertTrue(_png(graficos.dibujar_reparto, grupos, "40 %", "invertido").startswith(b"\x89PNG"))
+        tramos = graficos.tramos_reparto(grupos, "USD")
+        self.assertEqual([t[0] for t in tramos], ["Saldo disponible", "Cripto · 1 posición", "Acciones · 2 posiciones"])
+        self.assertEqual([t[3] for t in tramos], [0.6, 0.3, 0.1])
+        self.assertEqual(len({t[4] for t in tramos}), 3)           # un color distinto por tramo
+        self.assertTrue(all(len(t) == 5 for t in tramos))
 
-    def test_sin_datos(self):
-        figura = Figure()
-        graficos.dibujar_reparto(figura, [], "", "")
-        self.assertTrue(figura.texts)
+    def test_sin_grupos(self):
+        self.assertEqual(graficos.tramos_reparto([], "USD"), [])
 
 
 if __name__ == "__main__":

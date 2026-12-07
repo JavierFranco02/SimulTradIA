@@ -3,7 +3,8 @@
   - dibujar_patrimonio_24h: solo la línea del patrimonio de las últimas 24 h, sin panel de caída ni selector de rango.
     Lo que sube respecto de hace 24 h se rellena en verde y lo que baja, en rojo. Si faltan datos (el worker estuvo
     apagado) el tramo se dibuja punteado: así no parece que el patrimonio cambió en línea recta.
-  - dibujar_reparto: el anillo con cómo se reparte el dinero entre saldo y tipos de activo.
+  - tramos_reparto: convierte el reparto del dinero (saldo y tipos de activo) en los tramos que dibuja el anillo de
+    Portafolio (`iu/portafolio/graficos.dibujar_distribucion`): el mismo gráfico en las dos pantallas.
 """
 from datetime import timedelta
 from decimal import Decimal
@@ -15,7 +16,8 @@ from simultradia.domain.entities.resumen_inicio_entity import GrupoReparto
 from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
 from simultradia.iu.components.candle_render import _estilizar        # helper compartido con los demás gráficos
 from simultradia.iu.components.equity_render import etiquetas_eje_x, marcas_eje_x
-from simultradia.iu.formato import dinero, unidades
+from simultradia.iu.formato import dinero, porcentaje, unidades
+from simultradia.iu.inicio.textos import etiqueta_reparto
 from simultradia.iu.styles import Palette
 
 HORAS = 24
@@ -85,20 +87,7 @@ def colores_reparto(grupos: Sequence[GrupoReparto]) -> List[str]:
     return [Palette.TEXTO if g.tipo is None else next(colores, Palette.GRILLA) for g in grupos]
 
 
-def dibujar_reparto(figura, grupos: Sequence[GrupoReparto], centro: str = "", subtitulo: str = "") -> None:
-    """Un anillo con una porción por grupo y, en el centro, una cifra (por ejemplo «54 %») con su rótulo."""
-    figura.clear()
-    figura.set_facecolor(Palette.FONDO)
-    valores = [float(g.valor) for g in grupos]
-    if not grupos or sum(valores) <= 0:
-        _vacio(figura, "Sin datos")
-        return
-    ejes = figura.add_axes([0.03, 0.03, 0.94, 0.94])
-    ejes.set_facecolor(Palette.FONDO)
-    ejes.pie(valores, colors=colores_reparto(grupos), startangle=90, counterclock=False,
-             wedgeprops=dict(width=0.3, edgecolor=Palette.FONDO, linewidth=2))
-    ejes.set_aspect("equal")
-    if centro:
-        ejes.text(0, 0.08, centro, ha="center", va="center", color="white", fontsize=Palette.TAMANO_TEXTO + 8,
-                  fontweight="bold")
-        ejes.text(0, -0.2, subtitulo, ha="center", va="center", color=Palette.TEXTO, fontsize=Palette.TAMANO_TEXTO)
+def tramos_reparto(grupos: Sequence[GrupoReparto], moneda: str) -> List[tuple]:
+    """Los tramos del anillo de Portafolio: (texto, importe escrito, % escrito, fracción de 0 a 1, color)."""
+    return [(etiqueta_reparto(g.tipo, g.posiciones), dinero(g.valor, moneda), porcentaje(g.porcentaje),
+             float(g.porcentaje) / 100.0, color) for g, color in zip(grupos, colores_reparto(grupos))]
