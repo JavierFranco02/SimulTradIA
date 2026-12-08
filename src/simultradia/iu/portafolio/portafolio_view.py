@@ -21,9 +21,9 @@ from simultradia.analisis.metricas import DIAS_MINIMOS
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import (
     ActionButton, Card, DataTable, DateField, EquityChart, FigureView, ScrollFrame, SelectField)
+from simultradia.iu.components.distribution_render import dibujar_distribucion
 from simultradia.iu.formato import dinero, duracion, fecha_hora, porcentaje, precio, unidades
 from simultradia.iu.portafolio import textos
-from simultradia.iu.portafolio.graficos import dibujar_distribucion
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Palette, Spacing, texto_normal
 from simultradia.services.portafolio_service import ResumenPortafolio
 

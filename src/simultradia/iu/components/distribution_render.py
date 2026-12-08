@@ -1,4 +1,7 @@
-"""Gráficos de Portafolio dibujados en una Figure de matplotlib (sin tkinter: se prueba solo).
+"""Dibuja la distribución del patrimonio en una Figure de matplotlib (sin tkinter: se prueba solo).
+
+Lo usan Portafolio (modo normal) e Inicio (modo resumido), por eso vive en `components/`, como `equity_render.py`.
+FigureView (el componente) solo pone esta figura dentro de la interfaz: `FigureView(padre, dibujar_distribucion)`.
 
   - dibujar_distribucion: un anillo con el total al centro y, al lado, una barra por tramo con su importe y su %.
     Con `resumido=True` (para tarjetas angostas, como la de Inicio) se queda en el anillo y una lista corta con el

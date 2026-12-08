@@ -3,8 +3,8 @@
   - dibujar_patrimonio_24h: solo la línea del patrimonio de las últimas 24 h, sin panel de caída ni selector de rango.
     Lo que sube respecto de hace 24 h se rellena en verde y lo que baja, en rojo. Si faltan datos (el worker estuvo
     apagado) el tramo se dibuja punteado: así no parece que el patrimonio cambió en línea recta.
-  - tramos_reparto: convierte el reparto del dinero (saldo y tipos de activo) en los tramos que dibuja el anillo de
-    Portafolio (`iu/portafolio/graficos.dibujar_distribucion`): el mismo gráfico en las dos pantallas.
+  - tramos_reparto: convierte el reparto del dinero (saldo y tipos de activo) en los tramos que dibuja el anillo
+    compartido (`iu/components/distribution_render.dibujar_distribucion`): el mismo gráfico en Inicio y Portafolio.
 """
 from datetime import timedelta
 from decimal import Decimal
@@ -88,6 +88,6 @@ def colores_reparto(grupos: Sequence[GrupoReparto]) -> List[str]:
 
 
 def tramos_reparto(grupos: Sequence[GrupoReparto], moneda: str) -> List[tuple]:
-    """Los tramos del anillo de Portafolio: (texto, importe escrito, % escrito, fracción de 0 a 1, color)."""
+    """Los tramos del anillo compartido: (texto, importe escrito, % escrito, fracción de 0 a 1, color)."""
     return [(etiqueta_reparto(g.tipo, g.posiciones), dinero(g.valor, moneda), porcentaje(g.porcentaje),
              float(g.porcentaje) / 100.0, color) for g, color in zip(grupos, colores_reparto(grupos))]
