@@ -1,10 +1,10 @@
-"""El anillo de Portafolio se dibuja en sus dos modos: completo (con barras) y resumido (para Inicio)."""
+"""El anillo compartido (iu/components/distribution_render) se dibuja en sus dos modos: completo (con barras) y resumido (para Inicio)."""
 import io
 import unittest
 
 from matplotlib.figure import Figure
 
-from simultradia.iu.portafolio.graficos import dibujar_distribucion
+from simultradia.iu.components.distribution_render import dibujar_distribucion
 
 TRAMOS = [("Saldo disponible", "21 303,79 USD", "34,34 %", 0.3434, "#adb5bd"),
           ("Cripto · 2 posiciones", "23 628,13 USD", "38,08 %", 0.3808, "#3498db"),
