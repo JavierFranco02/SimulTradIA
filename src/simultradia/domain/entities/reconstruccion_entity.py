@@ -76,8 +76,19 @@ class AnalisisCuenta:
         return len(self.malas)
 
     @property
+    def no_cuadra(self) -> bool:
+        """El dinero no cuadra: hay un cambio a mano, de capital, una operación sin saldo o un saldo desfasado."""
+        return any(h.tipo in _DEL_DINERO for h in self.hallazgos)
+
+    @property
+    def con_huecos(self) -> bool:
+        return self.tramos_sin_foto > 0
+
+    @property
     def estado(self) -> str:
-        if any(h.tipo in _DEL_DINERO for h in self.hallazgos):
+        """El peor estado de la cuenta. Una cuenta puede tener varios problemas a la vez (no cuadra Y tiene huecos):
+        eso lo dicen `no_cuadra`, `con_huecos`, `sin_fotos` y `fotos_malas`."""
+        if self.no_cuadra:
             return NO_CUADRA
         if self.sin_fotos:
             return SIN_FOTOS

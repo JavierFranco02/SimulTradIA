@@ -79,6 +79,11 @@ def reducir(puntos: Sequence[SnapshotPortafolio], paso: timedelta,
     return salida
 
 
+def hallazgos_entre(hallazgos: Sequence[Hallazgo], desde: datetime, hasta: datetime) -> List[Hallazgo]:
+    """Los hallazgos que ocurren, en todo o en parte, dentro de [desde, hasta] (los puntuales, en un instante)."""
+    return [h for h in hallazgos if h.hasta >= desde and h.desde <= hasta]
+
+
 def _minuto(momento: datetime) -> datetime:
     return momento.replace(second=0, microsecond=0)
 

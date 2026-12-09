@@ -2,10 +2,12 @@
 Pone la figura de matplotlib dentro de tkinter.
 
     grafico = ReconstruccionChart(padre, alto=320)
-    grafico.establecer_analisis(analisis)      # un AnalisisCuenta (None = ninguna cuenta elegida)
+    grafico.establecer_analisis(analisis)      # un AnalisisCuenta (None = ninguna cuenta elegida); quita el zoom
+    grafico.establecer_analisis(nuevo, conservar_zoom=True)    # mismos datos recalculados: se queda en el tramo elegido
     grafico.establecer_vista("hoy")            # "reconstruccion" (por omisión) o "hoy"
     grafico.establecer_rango("1d")             # "1d", "1s", "1m" o "todo": también cambia cuántos puntos se ven
-    grafico.al_cambiar_zoom(accion)            # accion(True/False) cuando se acerca o se vuelve a todo el rango
+    grafico.al_cambiar_zoom(accion)            # accion(tramo) cuando se acerca o se vuelve a todo el rango:
+                                               # tramo = (desde, hasta) en segundos desde 1970, o None sin zoom
     grafico.quitar_zoom()
 
 Zoom: se arrastra con el botón izquierdo sobre el gráfico para elegir un tramo y se ve solo ese tramo, con la densidad
@@ -44,16 +46,19 @@ class ReconstruccionChart(ttk.Frame):
         self._vista = vista
         self._rango = rango
         self._zoom: Optional[Tuple[float, float]] = None
-        self._al_cambiar_zoom: Optional[Callable[[bool], None]] = None
+        self._al_cambiar_zoom: Optional[Callable[[Optional[Tuple[float, float]]], None]] = None
         self._dibujo: Optional[Dibujo] = None
         self._selector: Optional[SpanSelector] = None
         self._indice_texto = None
         self._lienzo.mpl_connect("motion_notify_event", self._al_mover)
         self._lienzo.mpl_connect("button_press_event", self._al_presionar)
 
-    def establecer_analisis(self, analisis: Optional[AnalisisCuenta]) -> None:
+    def establecer_analisis(self, analisis: Optional[AnalisisCuenta], conservar_zoom: bool = False) -> None:
         self._analisis = analisis
-        self._poner_zoom(None)
+        if conservar_zoom and self._zoom is not None:
+            self._redibujar()
+        else:
+            self._poner_zoom(None)
 
     def establecer_vista(self, vista: str) -> None:
         self._vista = vista
@@ -63,7 +68,7 @@ class ReconstruccionChart(ttk.Frame):
         self._rango = rango
         self._poner_zoom(None)
 
-    def al_cambiar_zoom(self, accion: Callable[[bool], None]) -> None:
+    def al_cambiar_zoom(self, accion: Callable[[Optional[Tuple[float, float]]], None]) -> None:
         self._al_cambiar_zoom = accion
 
     def quitar_zoom(self) -> None:
@@ -75,7 +80,7 @@ class ReconstruccionChart(ttk.Frame):
         self._zoom = zoom
         self._redibujar()
         if self._al_cambiar_zoom:
-            self._al_cambiar_zoom(zoom is not None)
+            self._al_cambiar_zoom(zoom)
 
     def _redibujar(self) -> None:
         self._dibujo = dibujar_reconstruccion(self._figura, self._analisis, self._vista, self._rango, self._zoom)

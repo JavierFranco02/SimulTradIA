@@ -9,13 +9,14 @@ entrega ReconstruccionController: elegir otra fila, cambiar de vista o hacer zoo
 Vista pasiva. Es más alta que la ventana: va dentro de un ScrollFrame.
 """
 import tkinter as tk
+from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional, Tuple
 
 import ttkbootstrap as ttk
 
 from simultradia.domain.entities.reconstruccion_entity import (
-    CAPITAL_CAMBIADO, DINERO_A_MANO, EJECUCION_SIN_SALDO, FOTO_MALA, HUECO, HUECOS, NO_CUADRA, SALDO_DESFASADO, SANA,
-    SIN_FOTOS, AnalisisCuenta, Hallazgo)
+    CAPITAL_CAMBIADO, DINERO_A_MANO, EJECUCION_SIN_SALDO, FOTO_MALA, HUECO, SANA, AnalisisCuenta, Hallazgo)
+from simultradia.domain.reglas.reconstruccion import hallazgos_entre
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import ActionButton, Card, DataTable, ReconstruccionChart, ScrollFrame
 from simultradia.iu.formato import dia_y_hora, dinero, hace
@@ -31,7 +32,7 @@ _COLUMNAS = (
     ("horas", "Horas sin foto", 100, "center"),
     ("malas", "Fotos que no cuadran", 150, "center"),
     ("dinero", "Dinero", 200, "w"),
-    ("estado", "Estado", 90, "center"),
+    ("estado", "Estado", 220, "center"),
 )
 _COLUMNAS_HALLAZGOS = (
     ("tipo", "Tipo", 100, "w"),
@@ -39,8 +40,6 @@ _COLUMNAS_HALLAZGOS = (
     ("hasta", "Hasta", 120, "center"),
     ("detalle", "Detalle", 520, "w"),
 )
-_ESTADOS = {SANA: "Sana", HUECOS: "Huecos", SIN_FOTOS: "Sin fotos", NO_CUADRA: "No cuadra"}
-_ETIQUETAS = {SANA: "", HUECOS: "alerta", SIN_FOTOS: "alerta", NO_CUADRA: "baja"}
 _VISTAS = (("Como está hoy", "hoy"), ("Con la reconstrucción", "reconstruccion"))
 _VISTA_INICIAL = "reconstruccion"
 _RANGOS = (("1 día", "1d"), ("1 sem", "1s"), ("1 mes", "1m"), ("Todo", "todo"))
@@ -50,12 +49,17 @@ _NOTA = ("«Como está hoy» muestra las fotos guardadas; «Con la reconstrucci�
          "Una foto «no cuadra» si su saldo o el valor de sus posiciones se aparta de lo calculado.")
 
 
+def _momento(segundos: float) -> datetime:
+    return datetime.fromtimestamp(segundos, tz=timezone.utc)
+
+
 class ReconstruccionView(PanelView):
     def __init__(self, parent):
         super().__init__(parent, "Reconstruir patrimonio",
                          "Fotos que faltan o quedaron mal valoradas en la curva de Portafolio de cada usuario")
         self._al_analizar: Optional[Callable[[], None]] = None
         self._cuentas: Dict[str, AnalisisCuenta] = {}
+        self._zoom: Optional[Tuple[float, float]] = None      # el tramo acercado del gráfico (None = todo el rango)
         self._mostrado: Optional[AnalisisCuenta] = None      # la cuenta cuyo detalle se ve ahora
         self._cifras: Dict[str, ttk.Label] = {}
 
@@ -82,6 +86,8 @@ class ReconstruccionView(PanelView):
         barra.pack(fill="x", pady=(Spacing.SM, Spacing.MD))
         self._boton = ActionButton(barra, "Analizar de nuevo", self._pulsar_analizar, "Analizando... (puede tardar)")
         self._boton.pack(side="left")
+        self._aviso = ttk.Label(barra, text="Actualizando los precios de las velas: las fotos que no cuadran por precio "
+                                            "se completan al terminar.", font=Fonts.SMALL)       # solo mientras falta ese paso
         ttk.Label(barra, text="Solo lectura: no se guarda nada en la base · Clic en una fila = ver su curva",
                   font=Fonts.SMALL).pack(side="right")
 
@@ -114,7 +120,8 @@ class ReconstruccionView(PanelView):
         self._grafico = ReconstruccionChart(detalle, alto=320, vista=_VISTA_INICIAL, rango=_RANGO_INICIAL)
         self._grafico.pack(fill="x")
         self._grafico.al_cambiar_zoom(self._al_cambiar_zoom)
-        ttk.Label(detalle, text="Qué se encontró", font=Fonts.VALUE).pack(anchor="w", pady=(Spacing.MD, Spacing.XS))
+        self._titulo_hallazgos = ttk.Label(detalle, text="Qué se encontró", font=Fonts.VALUE)
+        self._titulo_hallazgos.pack(anchor="w", pady=(Spacing.MD, Spacing.XS))
         self._tabla_hallazgos = DataTable(detalle, _COLUMNAS_HALLAZGOS, alto=5)
         self._tabla_hallazgos.pack(fill="x")
         ttk.Label(detalle, text=_NOTA, font=Fonts.SMALL, justify="left", wraplength=900).pack(
@@ -130,6 +137,8 @@ class ReconstruccionView(PanelView):
     # ------------------------------------------- lo que el controlador ordena
     def establecer_ocupado(self, ocupado: bool) -> None:
         self._boton.establecer_ocupado(ocupado)
+        if not ocupado:
+            self._aviso.pack_forget()
 
     def mostrar_resultado(self, resultado: ResultadoReconstruccion) -> None:
         cuentas = resultado.cuentas
@@ -139,7 +148,10 @@ class ReconstruccionView(PanelView):
         if self._tabla.seleccionado() not in self._cuentas and cuentas:
             primera = next((a for a in cuentas if a.estado != SANA), cuentas[0])      # la primera que pide atención
             self._tabla.seleccionar(str(primera.id_cuenta))
-        self._mostrado = None
+        if resultado.parcial:
+            self._aviso.pack(side="left", padx=(Spacing.MD, 0))
+        else:
+            self._aviso.pack_forget()
         self._mostrar_detalle()
 
     # --------------------------------------------------------------- interno
@@ -147,9 +159,9 @@ class ReconstruccionView(PanelView):
         valores = {
             "cuentas": (len(cuentas), None),
             "sanas": (sum(1 for a in cuentas if a.estado == SANA), Colors.SUCCESS),
-            "huecos": (sum(1 for a in cuentas if a.estado in (HUECOS, SIN_FOTOS)), Colors.WARNING),
+            "huecos": (sum(1 for a in cuentas if a.con_huecos), Colors.WARNING),
             "malas": (sum(a.fotos_malas for a in cuentas), Colors.WARNING),
-            "no_cuadra": (sum(1 for a in cuentas if a.estado == NO_CUADRA), Colors.DANGER),
+            "no_cuadra": (sum(1 for a in cuentas if a.no_cuadra), Colors.DANGER),
             "horas": (sum(a.horas_sin_foto for a in cuentas), None),
         }
         for clave, (cantidad, color) in valores.items():
@@ -160,13 +172,15 @@ class ReconstruccionView(PanelView):
     @staticmethod
     def _fila(a: AnalisisCuenta) -> Tuple[str, Tuple[str, ...], str]:
         cuenta = "%d · %s%s" % (a.id_cuenta, a.email, "" if a.con_operaciones else " · sin operaciones")
-        dinero_texto = ("Cuadra" if a.estado != NO_CUADRA else
+        dinero_texto = ("Cuadra" if not a.no_cuadra else
                         dinero(a.dinero_a_mano, a.moneda, con_signo=True) + " a mano" if a.dinero_a_mano else "Revisar")
+        problemas = ([] + (["No cuadra"] if a.no_cuadra else []) + (["Sin fotos"] if a.sin_fotos else
+                     ["Huecos"] if a.con_huecos else []) + (["Fotos malas"] if a.fotos_malas else []))
         return (str(a.id_cuenta),
                 (cuenta, hace(a.ultima_foto), "todo" if a.sin_fotos else str(a.tramos_sin_foto),
                  "%d h" % a.horas_sin_foto, str(a.fotos_malas) if a.guardadas else "—", dinero_texto,
-                 _ESTADOS[a.estado]),
-                _ETIQUETAS[a.estado])
+                 " · ".join(problemas) or "Sana"),
+                "baja" if a.no_cuadra else "alerta" if problemas else "")
 
     @staticmethod
     def _fila_hallazgo(posicion: int, h: Hallazgo, moneda: str) -> Tuple[str, Tuple[str, ...], str]:
@@ -199,27 +213,40 @@ class ReconstruccionView(PanelView):
         analisis = self._cuentas.get(iid) if iid is not None else None
         if analisis is self._mostrado:
             return                              # ya se ve esta cuenta (elegirla dos veces no redibuja)
+        misma_cuenta = (analisis is not None and self._mostrado is not None
+                        and analisis.id_cuenta == self._mostrado.id_cuenta)
         self._mostrado = analisis
-        if analisis is None:
-            self._titulo.configure(text="Elige una cuenta de la tabla")
-            self._tabla_hallazgos.establecer_filas([])
-        else:
-            self._titulo.configure(text="Cuenta %d · %s" % (analisis.id_cuenta, analisis.email))
-            self._tabla_hallazgos.establecer_filas(
-                [self._fila_hallazgo(i, h, analisis.moneda) for i, h in enumerate(analisis.hallazgos)])
-        self._grafico.establecer_analisis(analisis)
+        self._titulo.configure(text="Elige una cuenta de la tabla" if analisis is None
+                               else "Cuenta %d · %s" % (analisis.id_cuenta, analisis.email))
+        # Los mismos datos recalculados (más precios, «Analizar de nuevo») no sacan al usuario del tramo que acercó.
+        self._grafico.establecer_analisis(analisis, conservar_zoom=misma_cuenta)
+        self._pintar_hallazgos()
+
+    def _pintar_hallazgos(self) -> None:
+        """La lista «Qué se encontró»: todo lo de la cuenta o, con zoom, solo lo que ocurre en el tramo acercado."""
+        analisis = self._mostrado
+        hallazgos = [] if analisis is None else analisis.hallazgos
+        titulo = "Qué se encontró"
+        if analisis is not None and self._zoom is not None:
+            hallazgos = hallazgos_entre(hallazgos, _momento(self._zoom[0]), _momento(self._zoom[1]))
+            titulo = "Qué se encontró en el tramo elegido (%d de %d)" % (len(hallazgos), len(analisis.hallazgos))
+        self._titulo_hallazgos.configure(text=titulo)
+        self._tabla_hallazgos.establecer_filas(
+            [] if analisis is None else [self._fila_hallazgo(i, h, analisis.moneda) for i, h in enumerate(hallazgos)])
 
     # --------------------------------------------------------- eventos de la UI
     def _pulsar_analizar(self) -> None:
         if self._al_analizar:
             self._al_analizar()
 
-    def _al_cambiar_zoom(self, activo: bool) -> None:
-        """El botón «Quitar zoom» solo está mientras se ve un tramo acercado."""
-        if activo:
+    def _al_cambiar_zoom(self, tramo: Optional[Tuple[float, float]]) -> None:
+        """El botón «Quitar zoom» solo está mientras se ve un tramo acercado, y la lista muestra solo ese tramo."""
+        self._zoom = tramo
+        if tramo is not None:
             self._boton_zoom.pack(side="left", padx=(Spacing.MD, 0))
         else:
             self._boton_zoom.pack_forget()
+        self._pintar_hallazgos()
 
     def _pulsar_quitar_zoom(self) -> None:
         self._grafico.quitar_zoom()

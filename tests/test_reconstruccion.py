@@ -14,7 +14,7 @@ from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import LadoOrden
 from simultradia.domain.reglas.auditoria import armar_historial
 from simultradia.domain.reglas.reconstruccion import (
-    PreciosVelas, analizar_cuenta, emparejar, flujo_de, paso_de, paso_por_duracion, reducir)
+    PreciosVelas, analizar_cuenta, emparejar, flujo_de, hallazgos_entre, paso_de, paso_por_duracion, reducir)
 
 UTC = timezone.utc
 D = Decimal
@@ -263,6 +263,23 @@ class DineroTest(unittest.TestCase):
         cambio = next(h for h in a.hallazgos if h.tipo == DINERO_A_MANO)
         self.assertEqual((cambio.desde, cambio.monto, cambio.estimado, cambio.motivo),
                          (t(17, 9, 15, 30), D(5000), False, "pgAdmin 4 - DB:simulador"))
+
+    def test_una_cuenta_que_no_cuadra_y_ademas_tiene_huecos_lo_dice_en_las_dos_cosas(self):
+        c = cuenta(15000, creada=t(1))
+        movimientos = [mov(t(1), None, 10000), mov(t(17, 9, 15), 10000, 15000, "psql")]
+        a = self.analizar(c, fotos_por_minuto(t(17, 10), t(17, 10, 59), 15000), [], movimientos)
+        self.assertTrue(a.no_cuadra)
+        self.assertTrue(a.con_huecos)             # desde la creación hasta la primera foto
+        self.assertEqual(a.estado, NO_CUADRA)     # el «peor» estado sigue siendo uno solo, pero los dos problemas se ven
+
+    def test_los_hallazgos_de_un_tramo(self):
+        c = cuenta(15000, creada=t(1))
+        movimientos = [mov(t(1), None, 10000), mov(t(17, 9, 15), 10000, 15000, "psql")]
+        a = self.analizar(c, fotos_por_minuto(t(17, 10), t(17, 10, 59), 15000), [], movimientos)
+        self.assertEqual(len(a.hallazgos), 2)                                       # el hueco y el dinero a mano
+        self.assertEqual(len(hallazgos_entre(a.hallazgos, t(17, 9), t(17, 10))), 2)   # el hueco lo cubre y el dinero cae dentro
+        self.assertEqual([h.tipo for h in hallazgos_entre(a.hallazgos, t(17, 9, 16), t(17, 9, 59))], [HUECO])
+        self.assertEqual(hallazgos_entre(a.hallazgos, t(17, 10, 5), t(17, 10, 30)), [])   # fotos seguidas: nada que ver
 
     def test_un_cambio_de_capital_inicial_se_avisa(self):
         c = cuenta(10000, capital=20000)
