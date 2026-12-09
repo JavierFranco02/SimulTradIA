@@ -51,19 +51,61 @@ class PruebasTextos(unittest.TestCase):
         self.assertIn("No vende: mantiene hasta el final del periodo.", texto)
         textos.describir_estrategia("X", SolicitudReglas(entrada=(SolicitudCondicion("", "", " "),)))
 
-    def test_el_veredicto_compara_con_comprar_y_mantener(self):
+    def test_el_veredicto_da_un_titulo_corto_frente_a_la_referencia(self):
+        compra_siempre = PLANTILLAS["comprar_mantener"].reglas
         # la estrategia compra una vela DESPUÉS de comprar y mantener (señal al cierre, orden a la apertura siguiente)
-        tarde = _resultado([100, 110, 90, 130, 140, 150, 160, 170], PLANTILLAS["comprar_mantener"].reglas)
+        tarde = _resultado([100, 110, 90, 130, 140, 150, 160, 170], compra_siempre)
         titulo, tono, detalle = textos.veredicto(tarde)
-        self.assertEqual((titulo, tono), ("Perdió contra comprar y mantener.", "aviso"))     # ganó, pero menos: no es rojo
-        self.assertIn("Con solo 1 operación el resultado no es confiable", detalle)
-        pierde = _resultado([100, 120, 90, 80, 70, 60, 50, 40], PLANTILLAS["comprar_mantener"].reglas)
-        self.assertEqual(textos.veredicto(pierde)[:2], ("Dio lo mismo que comprar y mantener.", "aviso") if
-                         pierde.rentabilidad_pct == pierde.buy_hold_pct else ("Perdió contra comprar y mantener.", "mal"))
-        igual = _resultado([100] * 8, PLANTILLAS["comprar_mantener"].reglas)
-        self.assertEqual(textos.veredicto(igual)[:2], ("Dio lo mismo que comprar y mantener.", "aviso"))
+        self.assertEqual((titulo, tono), ("Quedó por debajo de la referencia", "aviso"))     # ganó, pero menos: no es rojo
+        self.assertIn("comprar y mantener habría ganado más", detalle)
+        pierde = _resultado([100, 120, 90, 80, 70, 60, 50, 40], compra_siempre)
+        titulo, tono, detalle = textos.veredicto(pierde)
+        self.assertEqual((titulo, tono), ("Quedó por debajo de la referencia", "mal"))
+        self.assertIn("Perdiste más que comprar y mantener", detalle)
+        compra_barato = ReglasEstrategia(GrupoCondiciones("todas", (Condicion("cierre", "menor_que", 60.0),)))
+        supera = _resultado([100, 100, 50, 50, 100, 200], compra_barato)
+        titulo, tono, detalle = textos.veredicto(supera)
+        self.assertEqual((titulo, tono), ("Superó la referencia", "bien"))
+        self.assertIn("más que comprar y mantener", detalle)
+        igual = _resultado([100] * 8, compra_siempre)
+        self.assertEqual(textos.veredicto(igual)[:2], ("Igualó la referencia", "aviso"))
         nunca = _resultado([100, 110, 120], ReglasEstrategia(GrupoCondiciones("todas", (Condicion("cierre", "mayor_que", 1e9),))))
-        self.assertEqual(textos.veredicto(nunca)[:2], ("No hizo ninguna operación", "aviso"))
+        self.assertEqual(textos.veredicto(nunca)[:2], ("Sin operaciones", "aviso"))
+
+    def test_el_aviso_de_pocas_operaciones(self):
+        compra_siempre = PLANTILLAS["comprar_mantener"].reglas
+        una = _resultado([100, 110, 90, 130, 140, 150, 160, 170], compra_siempre)
+        self.assertEqual(textos.aviso_pocas_operaciones(una),
+                         "Con solo 1 operación el resultado no es confiable: puede ser suerte.")
+        nunca = _resultado([100, 110, 120], ReglasEstrategia(GrupoCondiciones("todas", (Condicion("cierre", "mayor_que", 1e9),))))
+        self.assertIsNone(textos.aviso_pocas_operaciones(nunca))                 # sin operaciones ya lo dice el título
+
+    def test_las_lineas_de_reglas_de_la_cabecera_van_separadas_por_comas(self):
+        self.assertEqual(textos.lineas_reglas(PLANTILLAS["cruce_medias"].reglas),
+                         ("SMA 20 cruza arriba SMA 50", "SMA 20 cruza abajo SMA 50",
+                          "Sin stop-loss · sin take-profit · invierte el 100 % del capital"))
+        compra, venta, proteccion = textos.lineas_reglas(PLANTILLAS["rsi_sobreventa"].reglas)
+        self.assertEqual(proteccion, "Stop-loss 10 % · sin take-profit · invierte el 100 % del capital")
+        compra, venta, _ = textos.lineas_reglas(PLANTILLAS["comprar_mantener"].reglas)
+        self.assertEqual((compra, venta), ("Precio es mayor que 0", "Sin condiciones de venta"))
+        varias = ReglasEstrategia(GrupoCondiciones("alguna", (Condicion("rsi_14", "menor_que", 30.0),
+                                                              Condicion("cierre", "menor_que", "bb_inferior"))))
+        self.assertEqual(textos.lineas_reglas(varias)[0],
+                         "Alguna: RSI 14 es menor que 30, Precio es menor que Bollinger inferior")
+
+    def test_la_duracion_del_periodo_en_dias_meses_o_anos(self):
+        casos = [(date(2026, 1, 1), date(2026, 1, 2), "1 día"), (date(2026, 1, 1), date(2026, 1, 21), "20 días"),
+                 (date(2025, 12, 1), date(2026, 1, 1), "1 mes"), (date(2026, 1, 1), date(2026, 9, 1), "8 meses"),
+                 (date(2025, 1, 1), date(2026, 1, 1), "1 año"), (date(2023, 12, 1), date(2026, 11, 27), "3 años")]
+        for desde, hasta, esperado in casos:
+            with self.subTest(esperado=esperado):
+                self.assertEqual(textos.duracion_periodo(desde, hasta), esperado)
+
+    def test_los_datos_de_la_cabecera_de_los_resultados(self):
+        r = _resultado([100, 110, 120, 130, 140, 150, 160, 170], PLANTILLAS["comprar_mantener"].reglas)
+        self.assertEqual(textos.nombre_y_tipo(r), "Bitcoin · Cripto")
+        self.assertEqual(textos.rango_periodo(r), "01/01/2026 – 08/01/2026")
+        self.assertTrue(textos.detalle_periodo(r).startswith("7 días · 8 velas diarias · capital "))
 
     def test_hay_ayuda_para_cada_indicador_y_cada_comparacion(self):
         from simultradia.domain.reglas.estrategia import OPERADORES, SERIES

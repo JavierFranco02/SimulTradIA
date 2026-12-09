@@ -80,6 +80,20 @@ def hace(momento: Optional[datetime], ahora: Optional[datetime] = None) -> str:
     return "hace %d d" % (segundos // 86400)
 
 
+def duracion(segundos: Optional[float]) -> str:
+    """Cuánto duró algo, en la unidad que mejor se lee: "45 s", "12 min", "5 h", "3 d". None -> «—»."""
+    if segundos is None:
+        return "—"
+    segundos = max(0, int(segundos))
+    if segundos < 60:
+        return "%d s" % segundos
+    if segundos < 3600:
+        return "%d min" % (segundos // 60)
+    if segundos < 86400:
+        return "%d h" % (segundos // 3600)
+    return "%d d" % (segundos // 86400)
+
+
 def fecha_hora(momento: Optional[datetime]) -> str:
     """Fecha y hora en la zona horaria del equipo."""
     return "—" if momento is None else momento.astimezone().strftime("%d/%m/%Y %H:%M")

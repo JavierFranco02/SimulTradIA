@@ -45,6 +45,7 @@ class Palette:
     RSI = "#f1c40f"
     MACD = "#3498db"
     SENAL = "#f39c12"
+    OTROS = "#e83e8c"                # rosa: el tramo «Otros» de la distribución (distinto de la pista gris de las barras)
     TAMANO_TEXTO = 8                 # tamaño de letra dentro del gráfico
 
 
@@ -130,4 +131,3 @@ def texto_normal(boton) -> None:
     justo después de crearlo: el estilo es compartido, así que afecta a todos los toggles de ese tipo."""
     estilo = ttk.Style()
     estilo.configure(boton.cget("style"), foreground=estilo.colors.fg)
-

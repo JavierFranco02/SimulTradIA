@@ -152,32 +152,39 @@ class PruebasObtenerPortafolio(_Base):
         self.assertEqual((r.rentabilidad_pct, r.exposicion_pct), (D("-30"), D("14.2857")))
         self.assertEqual(r.pnl_no_realizado, D("100"))            # (100 - 90) x 10
 
-    def test_la_curva_arranca_con_el_capital_inicial_y_termina_en_este_minuto(self):
+    def test_la_curva_arranca_con_el_capital_inicial_y_termina_en_la_ultima_foto_guardada(self):
         self._foto(4, "10400")
         self._foto(1, "10097")
         r = self.servicio.obtener_portafolio(ANA)
-        self.assertEqual(len(r.puntos), 4)                        # inicio + 2 fotos + la de este minuto
+        self.assertEqual(len(r.puntos), 3)                        # inicio + 2 fotos (la lectura no agrega la de ahora)
         self.assertEqual((r.puntos[0].momento, r.puntos[0].patrimonio_total), (CREADA, D("10000")))
         self.assertEqual((r.puntos[-1].momento, r.puntos[-1].patrimonio_total),
-                         (datetime(2026, 11, 16, 9, 37, tzinfo=timezone.utc), D("7000")))
+                         (datetime(2026, 11, 15, 9, 0, tzinfo=timezone.utc), D("10097")))
         self.assertEqual(len(r.caidas), len(r.puntos))
 
-    def test_abrir_portafolio_guarda_la_foto_del_minuto_aunque_el_worker_este_apagado(self):
+    def test_abrir_portafolio_solo_lee_y_nunca_guarda_fotos(self):
         self.assertEqual(self.snapshots.filas, {})
         self.servicio.obtener_portafolio(ANA)
-        self.servicio.obtener_portafolio(ANA)                     # el refresco reescribe la misma fila
-        self.assertEqual(list(self.snapshots.filas), [(1, datetime(2026, 11, 16, 9, 37, tzinfo=timezone.utc))])
+        self.servicio.obtener_portafolio(ANA)                     # el refresco tampoco escribe
+        self.assertEqual(self.snapshots.filas, {})
+
+    def test_sin_fotos_la_curva_solo_tiene_el_capital_inicial(self):
+        r = self.servicio.obtener_portafolio(ANA)                 # worker apagado: no hay nada guardado
+        self.assertEqual([(p.momento, p.patrimonio_total) for p in r.puntos], [(CREADA, D("10000"))])
 
     def test_la_caida_maxima_sale_de_la_curva(self):
         self._foto(4, "10400")
         self._foto(1, "10097")
         r = self.servicio.obtener_portafolio(ANA)
-        self.assertAlmostEqual(r.caida_maxima, (7000 - 10400) / 10400 * 100)
+        self.assertAlmostEqual(r.caida_maxima, (10097 - 10400) / 10400 * 100)    # el máximo es 10 400
 
     def test_si_la_primera_foto_es_anterior_a_la_cuenta_no_se_agrega_el_punto_inicial(self):
         self.cuentas.cuentas[0].creada_en = AHORA - timedelta(hours=1)
+        self._foto(2, "9000")
         self._foto(1, "10000")
-        self.assertEqual(len(self.servicio.obtener_portafolio(ANA).puntos), 2)
+        r = self.servicio.obtener_portafolio(ANA)
+        self.assertEqual(len(r.puntos), 2)
+        self.assertEqual(r.puntos[0].patrimonio_total, D("9000"))     # la primera foto guardada, no el capital inicial
 
     def test_con_poco_historial_no_hay_volatilidad_ni_sharpe(self):
         r = self.servicio.obtener_portafolio(ANA)

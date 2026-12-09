@@ -83,7 +83,6 @@ class PruebasDibujo(unittest.TestCase):
         self.assertEqual([t.get_text() for t in figura.texts], ["Sin datos de prueba"])
 
     def test_la_escala_se_ajusta_a_lo_que_se_ve_y_no_empieza_en_cero(self):
-        # patrimonio entre ~9 900 y ~10 100; el capital inicial (1 000) queda muy lejos: no debe estirar el eje
         figura, _ = _dibujar(_puntos(72), capital=D("1000"))
         inferior, superior = figura.axes[0].get_ylim()
         self.assertGreater(inferior, 9000)
