@@ -22,6 +22,7 @@ from simultradia.repositories.backtesting_repository import BacktestingRepositor
 from simultradia.repositories.cuenta_repository import CuentaRepository
 from simultradia.repositories.fuente_repository import FuenteRepository
 from simultradia.repositories.modelo_ia_repository import ModeloIARepository
+from simultradia.repositories.movimiento_saldo_repository import MovimientoSaldoRepository
 from simultradia.repositories.orden_repository import OrdenRepository
 from simultradia.repositories.posicion_repository import PosicionRepository
 from simultradia.repositories.prediccion_volatilidad_repository import PrediccionVolatilidadRepository
@@ -40,6 +41,7 @@ from simultradia.services.modelo_volatilidad_service import ModeloVolatilidadSer
 from simultradia.services.operar_service import OperarService
 from simultradia.services.prediccion_volatilidad_service import PrediccionVolatilidadService
 from simultradia.services.portafolio_service import PortafolioService
+from simultradia.services.reconstruccion_service import ReconstruccionService
 from simultradia.services.replay_service import ReplayService
 from simultradia.services.usuario_admin_service import UsuarioAdminService
 from simultradia.services.usuario_service import UsuarioService
@@ -60,6 +62,7 @@ class Servicios:
     portafolio: PortafolioService
     replay: ReplayService
     backtesting: BacktestingService
+    reconstruccion: ReconstruccionService
     inicio: InicioService
 
 
@@ -88,6 +91,8 @@ def crear_servicios(db) -> Servicios:
         replay=ReplayService(db, cuentas, posiciones, ordenes, activos, precios,
                              SesionReplayRepository(), grafico, clientes),
         backtesting=BacktestingService(db, activos, precios, BacktestingRepository()),
+        reconstruccion=ReconstruccionService(db, cuentas, usuarios, activos, precios, OrdenRepository(),
+                                             SnapshotRepository(), MovimientoSaldoRepository(), clientes),
         inicio=InicioService(db, portafolio, operar, volatilidad, activos, precios, usuarios, fuentes, ordenes,
                              posiciones, ActividadRepository(), clientes),
     )

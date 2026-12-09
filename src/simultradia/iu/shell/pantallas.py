@@ -19,6 +19,7 @@ _MENU = (
     ("admin_activos", "Activos", True),
     ("admin_ingesta", "Ingesta de datos", True),
     ("admin_modelos_ia", "Modelos de IA", True),
+    ("admin_reconstruccion", "Reconstruir patrimonio", True),
 )
 # Secciones que el administrador no ve: él gestiona, no opera (no tiene cuenta simulada).
 _SOLO_USUARIOS = ("operar", "portafolio", "backtesting", "replay")

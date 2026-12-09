@@ -6,6 +6,9 @@ no abrir una conexión nueva en cada consulta.
 Todos los cursores devuelven las filas como "namedtuple": se leen por NOMBRE de
 columna (`fila.id_usuario`), nunca por posición, para que cambiar el orden de un
 SELECT no rompa nada.
+
+Las conexiones se identifican en la base como «simultradia» (application_name): así la auditoría del dinero
+(movimientos_saldo) distingue lo que hace la app o el worker de lo que se hace a mano desde pgAdmin o psql.
 """
 import logging
 from contextlib import contextmanager
@@ -18,6 +21,7 @@ from simultradia.core.exceptions import ErrorBaseDatos
 from simultradia.core.settings import DatabaseSettings
 
 _log = logging.getLogger(__name__)
+_APLICACION = "simultradia"      # igual que domain/entities/movimiento_saldo_entity.APLICACION (core no importa del dominio)
 
 
 class Database:
@@ -33,6 +37,7 @@ class Database:
                 password=settings.password,
                 connect_timeout=5,
                 client_encoding="UTF8",
+                application_name=_APLICACION,
                 cursor_factory=NamedTupleCursor,
             )
         # UnicodeDecodeError: en Windows en español, algunos mensajes de error de

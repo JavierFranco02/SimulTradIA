@@ -17,9 +17,10 @@ from simultradia.domain.entities.vela_entity import Vela
 from simultradia.domain.enums import IntervaloVela, TipoActivo
 
 _log = logging.getLogger(__name__)
-_INTERVALOS_YAHOO = {IntervaloVela.M15: "15m", IntervaloVela.H1: "1h", IntervaloVela.D1: "1d"}
+_INTERVALOS_YAHOO = {IntervaloVela.M1: "1m", IntervaloVela.M15: "15m", IntervaloVela.H1: "1h", IntervaloVela.D1: "1d"}
 # Yahoo solo entrega los últimos N días de las velas pequeñas (un poco menos del tope, por seguridad).
-_MAX_DIAS = {IntervaloVela.M15: 59, IntervaloVela.H1: 729}
+# Las de 1 minuto solo las usa Reconstruir patrimonio (en memoria): el worker no las guarda.
+_MAX_DIAS = {IntervaloVela.M1: 6, IntervaloVela.M15: 59, IntervaloVela.H1: 729}
 
 
 def _decimal(valor, decimales: int = 8) -> Optional[Decimal]:
@@ -98,6 +99,7 @@ class YahooCliente:
     EJEMPLO_TICKER = "AAPL"
     segundos_entre_cotizaciones = 30
     segundos_entre_velas = 300
+    retraso_precios = timedelta(minutes=15)    # lo que se atrasa la cotización (Reconstruir patrimonio lo tiene en cuenta)
 
     @staticmethod
     def _yf():

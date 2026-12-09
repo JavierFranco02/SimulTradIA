@@ -25,6 +25,7 @@
 | `backtesting.md` | Motor, reglas, servicio y pantalla de Backtesting |
 | `inicio.md` | Pantalla de Inicio: resumen del usuario y estado del sistema para el admin |
 | `admin_auth.md` | Login/registro, contraseña temporal, administración |
+| `reconstruccion.md` | Admin · Reconstruir patrimonio (curva calculada, solo lectura) y auditoría del dinero (`movimientos_saldo`, trigger, siembra) |
 | `db.md` | Tablas reales y reglas de PostgreSQL 9.3 |
 | `estado.md` | Pendientes y deuda técnica |
 
@@ -35,6 +36,7 @@
 | Mercado: lista o gráfico | datos_mercado + ui_diseno | `iu/mercado/*`, `services/{mercado,grafico}_service.py`, `iu/components/candle_*.py`, `analisis/{velas,indicadores}.py` |
 | Precios, ingesta, worker, clientes | datos_mercado | `services/ingesta_service.py`, `clients/*`, `worker.py`, `jobs/*`, `domain/reglas/intervalos.py` |
 | Portafolio | portafolio + ui_diseno | `iu/portafolio/*`, `services/portafolio_service.py`, `analisis/metricas.py`, `domain/reglas/portafolio.py`, `iu/components/{equity_*,distribution_render}.py`, `repositories/snapshot_repository.py` |
+| Reconstruir patrimonio (admin) | reconstruccion (+ portafolio, ui_diseno) | `iu/admin/reconstruccion_*`, `services/reconstruccion_service.py`, `domain/reglas/reconstruccion.py`, `domain/entities/reconstruccion_entity.py`, `iu/components/reconstruccion_*.py`, `repositories/{snapshot,orden,movimiento_saldo}_repository.py`, `database/auditoria_saldo.sql`, `scripts/sembrar_auditoria.py` |
 | Inicio | inicio + ui_diseno | `iu/inicio/*`, `services/inicio_service.py`, `domain/reglas/inicio.py`, `domain/entities/resumen_inicio_entity.py`, `repositories/actividad_repository.py`, `iu/components/{sparkline,barra_apilada,distribution_render}.py` |
 | IA / volatilidad / modelos | ia (+ admin_auth si es admin) | `ia/*`, `analisis/{volatilidad,montecarlo}.py`, `services/*volatilidad*.py`, `domain/reglas/volatilidad.py`, `iu/ia/*`, `iu/admin/modelos_ia_*` |
 | Replay | replay + operar (+ ui_diseno) | `iu/replay/*`, `services/replay_service.py`, `domain/reglas/replay.py`, `domain/entities/sesion_replay_entity.py`, `repositories/sesion_replay_repository.py`, `iu/components/date_field.py`, `services/operar_service.py` |

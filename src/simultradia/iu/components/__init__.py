@@ -17,6 +17,7 @@ from simultradia.iu.components.form_field import FormField
 from simultradia.iu.components.medidor import Medidor
 from simultradia.iu.components.metric_grid import MetricGrid
 from simultradia.iu.components.password_field import PasswordField
+from simultradia.iu.components.reconstruccion_chart import ReconstruccionChart
 from simultradia.iu.components.scroll_frame import ScrollFrame
 from simultradia.iu.components.seccion import Seccion
 from simultradia.iu.components.select_field import SelectField
@@ -40,6 +41,7 @@ __all__ = [
     "Medidor",
     "MetricGrid",
     "PasswordField",
+    "ReconstruccionChart",
     "ScrollFrame",
     "Seccion",
     "SelectField",
