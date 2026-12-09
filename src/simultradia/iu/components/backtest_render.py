@@ -8,8 +8,9 @@ Dos modos para el panel de arriba:
   - "capital": el capital de la estrategia (verde si terminó sobre el capital inicial, roja si no) contra comprar y
     mantener (gris punteado). Escala ajustada a lo que se ve; el capital inicial solo se marca si cabe en ella.
   - "precio": el precio con ▲ en cada compra y ▼ en cada venta.
-Eje horizontal: una marca cada tantas velas, con el día y el mes (y el año al empezar y al cambiar). Las fechas son
-las del día UTC de cada vela diaria, que es el día de mercado.
+Eje horizontal: las etiquetas salen SOLO bajo el panel de abajo (el de arriba conserva las marcas y la grilla). Una
+marca cada tantas velas, con el día y el mes (y el año al empezar y al cambiar). Las fechas son las del día UTC de
+cada vela diaria, que es el día de mercado.
 """
 from decimal import Decimal
 from typing import Dict, List, NamedTuple, Optional, Sequence
@@ -23,7 +24,7 @@ from simultradia.iu.formato import dinero, porcentaje, precio, unidades
 from simultradia.iu.styles import Palette
 
 MODOS = ("capital", "precio")
-_ALTURA = (6, 2)        # altura relativa del panel de arriba y del de caída
+_ALTURA = (6, 2.4)      # altura relativa del panel de arriba y del de caída (como la curva de Portafolio)
 _MESES = ("ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic")
 
 
@@ -89,12 +90,13 @@ def dibujar_backtest(figura, r: Optional[ResultadoBacktest], modo: str = "capita
     capital = [float(p.capital) for p in puntos]
     base = float(r.capital_inicial)
     color = Palette.ALZA if capital[-1] >= base else Palette.BAJA
-    cuadricula = figura.add_gridspec(2, 1, height_ratios=list(_ALTURA), hspace=0.35,
-                                     left=0.03, right=0.92, top=0.98, bottom=0.11)
+    cuadricula = figura.add_gridspec(2, 1, height_ratios=list(_ALTURA), hspace=0.08,
+                                     left=0.03, right=0.92, top=0.98, bottom=0.14)
     arriba = figura.add_subplot(cuadricula[0, 0])
     abajo = figura.add_subplot(cuadricula[1, 0], sharex=arriba)
     for ejes in (arriba, abajo):
         _estilizar(ejes)
+    arriba.tick_params(labelbottom=False)      # las fechas van solo bajo el panel de abajo
 
     if modo == "precio":
         cierres = [float(p.cierre) for p in puntos]
@@ -115,7 +117,7 @@ def dibujar_backtest(figura, r: Optional[ResultadoBacktest], modo: str = "capita
     else:
         buy_hold = [float(p.buy_hold) for p in puntos]
         arriba.plot(xs, buy_hold, color=Palette.TEXTO, linestyle="--", linewidth=1, label="Comprar y mantener")
-        arriba.plot(xs, capital, color=color, linewidth=1.5, label="Estrategia")
+        arriba.plot(xs, capital, color=color, linewidth=1.5, label="Tu estrategia")
         minimo, maximo = min(capital + buy_hold), max(capital + buy_hold)
         holgura = (maximo - minimo) * 0.08 or max(abs(maximo) * 0.005, 1.0)
         arriba.set_ylim(minimo - holgura, maximo + holgura)

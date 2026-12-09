@@ -1,15 +1,15 @@
-"""El gráfico de distribución de Portafolio se dibuja sin ventana (con tramos, sin tramos y en ancho mínimo)."""
+"""El gráfico de distribución (iu/components/distribution_render) se dibuja sin ventana: con tramos, sin tramos y en ancho mínimo."""
 import io
 import unittest
 
 from matplotlib.figure import Figure
 
-from simultradia.iu.portafolio.graficos import dibujar_distribucion
+from simultradia.iu.components.distribution_render import dibujar_distribucion
 from simultradia.iu.styles import Palette
 
 TRAMOS = [("Saldo disponible", "25 852,34 USD", "42,31 %", 0.4231, Palette.TEXTO),
           ("ETH/USDT", "13 701,70 USD", "22,61 %", 0.2261, Palette.EMA),
-          ("Otros (1)", "10,81 USD", "0,02 %", 0.0002, Palette.GRILLA)]
+          ("Otros (1)", "10,81 USD", "0,02 %", 0.0002, Palette.OTROS)]
 
 
 def _dibujar(ancho_pulgadas: float, tramos) -> bytes:

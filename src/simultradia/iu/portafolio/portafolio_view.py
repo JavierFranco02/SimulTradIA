@@ -21,9 +21,9 @@ from simultradia.analisis.metricas import DIAS_MINIMOS
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import (
     ActionButton, Card, DataTable, DateField, EquityChart, FigureView, ScrollFrame, SelectField)
+from simultradia.iu.components.distribution_render import dibujar_distribucion
 from simultradia.iu.formato import dinero, duracion, fecha_hora, porcentaje, precio, unidades
 from simultradia.iu.portafolio import textos
-from simultradia.iu.portafolio.graficos import dibujar_distribucion
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Palette, Spacing, texto_normal
 from simultradia.services.portafolio_service import ResumenPortafolio
 
@@ -261,12 +261,12 @@ class PortafolioView(PanelView):
 
     @staticmethod
     def _tramos_distribucion(r: ResumenPortafolio) -> list:
-        """Tramos para la barra: el saldo en gris, cada activo grande con su color y «Otros» en el gris de la grilla."""
+        """Tramos para la barra: el saldo en gris, cada activo grande con su color y «Otros» en rosa (no en el gris de la pista de las barras)."""
         colores = iter(_COLORES_ACTIVOS)
         tramos = []
         for i, t in enumerate(textos.agrupar_distribucion(r.saldo_disponible, r.posiciones, r.patrimonio,
                                                           _ACTIVOS_VISIBLES)):
-            color = Palette.TEXTO if i == 0 else Palette.GRILLA if t.es_otros else next(colores)
+            color = Palette.TEXTO if i == 0 else Palette.OTROS if t.es_otros else next(colores)
             tramos.append((t.texto, dinero(t.valor, r.moneda), porcentaje(t.porcentaje),
                            float(t.porcentaje) / 100, color))
         return tramos

@@ -17,11 +17,11 @@ from simultradia.domain.enums import NivelVolatilidad as N
 from simultradia.iu.base.panel_view import PanelView
 from simultradia.iu.components import (
     ActionButton, Card, DataTable, FigureView, Medidor, MetricGrid, ScrollFrame, Sparkline)
+from simultradia.iu.components.distribution_render import dibujar_distribucion
 from simultradia.iu.formato import dinero, hace, porcentaje, precio
 from simultradia.iu.ia import textos as textos_ia
 from simultradia.iu.inicio import textos
 from simultradia.iu.inicio.graficos import dibujar_patrimonio_24h, tramos_reparto
-from simultradia.iu.portafolio.graficos import dibujar_distribucion
 from simultradia.iu.styles import ButtonStyle, Colors, Fonts, Palette, Spacing
 
 _ALTO_GRAFICO = 220
