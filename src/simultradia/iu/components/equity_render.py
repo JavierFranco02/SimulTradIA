@@ -3,10 +3,13 @@
 No usa tkinter: recibe la figura y los datos y los dibuja. Así se puede probar sin ventana.
 EquityChart (el componente) solo pone esta figura dentro de la interfaz.
 
-Arriba va el patrimonio (línea verde si está por encima del capital inicial, roja si está por debajo). Su escala se
-ajusta a lo que se ve (mínimo y máximo del rango elegido, con un margen), como en las plataformas de trading: no
-empieza en 0. La línea punteada del capital inicial se dibuja SOLO si cae dentro de esa escala (si no, estiraría el eje
-y aplastaría la curva). Debajo, cuánto está por debajo de su máximo. Comparten el eje horizontal.
+Arriba va el patrimonio, dibujado por `equity_line_render.dibujar_linea_patrimonio` (el mismo dibujo que usa Inicio):
+contra una REFERENCIA, con el área de ganancia en verde y la de pérdida en rojo, y los huecos de datos punteados. La
+referencia es el capital inicial en «Todo» (`horas=None`; también en Replay) y, si se elige un periodo (24 h, 1 sem,
+1 mes), el patrimonio con que empezaba ese periodo. Su escala se ajusta a lo que se ve (mínimo y máximo del rango
+elegido, con un margen), como en las plataformas de trading: no empieza en 0. La línea punteada de la referencia se
+dibuja SOLO si cae dentro de esa escala (si no, estiraría el eje y aplastaría la curva). Debajo, cuánto está por
+debajo de su máximo. Comparten el eje horizontal.
 
 Eje horizontal (las etiquetas salen solo bajo el panel de abajo; el de arriba conserva las marcas y la grilla): es TIEMPO REAL (no una posición por foto). Las marcas caen en horas o días "redondos" de la zona
 horaria del equipo: si están a menos de un día una de otra, cada marca lleva la HORA ("16:30") y, cuando cambia el
@@ -20,7 +23,8 @@ from matplotlib.ticker import FuncFormatter, MaxNLocator
 
 from simultradia.domain.entities.snapshot_entity import SnapshotPortafolio
 from simultradia.iu.components.candle_render import _MESES, _estilizar, _rotular   # helpers compartidos con las velas
-from simultradia.iu.formato import dinero, porcentaje, unidades
+from simultradia.iu.components.equity_line_render import cifra, dibujar_linea_patrimonio, referencia_del_periodo
+from simultradia.iu.formato import porcentaje
 from simultradia.iu.styles import Palette
 
 _ALTURA = (6, 2.4)        # altura relativa del panel de arriba y del de caída
@@ -35,15 +39,11 @@ class Dibujo(NamedTuple):
     texto: object                     # el texto "fecha Patrimonio ..." de arriba a la izquierda
 
 
-def _cifra(valor: Decimal) -> str:
-    return dinero(valor, "").strip()
-
-
 def texto_de_punto(punto: SnapshotPortafolio) -> str:
     """Una línea con la fecha y hora del punto y sus datos: `16/11/2026 09:00   Patrimonio ...   Saldo ...`."""
     fecha = punto.momento.astimezone().strftime("%d/%m/%Y %H:%M")
     return "%s   Patrimonio %s   Saldo %s   Posiciones %s" % (
-        fecha, _cifra(punto.patrimonio_total), _cifra(punto.saldo_disponible), _cifra(punto.valor_posiciones))
+        fecha, cifra(punto.patrimonio_total), cifra(punto.saldo_disponible), cifra(punto.valor_posiciones))
 
 
 def marcas_eje_x(inicio: datetime, fin: datetime) -> List[datetime]:
@@ -93,10 +93,6 @@ def _primero_visible(puntos: Sequence[SnapshotPortafolio], horas: Optional[int])
     return max(0, min(desde, len(puntos) - 2))
 
 
-def _numero_eje(valor: float, _posicion) -> str:
-    return unidades(Decimal(str(round(valor, 2))))
-
-
 def _porcentaje_eje(valor: float, _posicion) -> str:
     return porcentaje(Decimal(str(round(0.0 if abs(valor) < 1e-9 else valor, 2))))
 
@@ -108,7 +104,8 @@ def dibujar_curva(figura, puntos: Sequence[SnapshotPortafolio], caidas: Sequence
                   capital_inicial: Decimal, horas: Optional[int] = None,
                   mensaje_vacio: str = MENSAJE_SIN_PUNTOS) -> Optional[Dibujo]:
     """Redibuja todo. `puntos` y `caidas` (del mismo largo) vienen del servicio; se muestran los de las
-    últimas `horas` (None = toda la historia). Con menos de 2 puntos no hay curva que dibujar: en su lugar se
+    últimas `horas` (None = toda la historia). La referencia de la línea es `capital_inicial` sin periodo y, con
+    periodo, el patrimonio con que empezaba. Con menos de 2 puntos no hay curva que dibujar: en su lugar se
     escribe `mensaje_vacio` (genérico por omisión; cada pantalla puede poner uno que explique su contexto)."""
     figura.clear()
     figura.set_facecolor(Palette.FONDO)
@@ -120,9 +117,6 @@ def dibujar_curva(figura, puntos: Sequence[SnapshotPortafolio], caidas: Sequence
     desde = _primero_visible(puntos, horas)
     vistos, caidas_vistas = list(puntos[desde:]), list(caidas[desde:])
     xs = [p.momento.timestamp() for p in vistos]
-    ys = [float(p.patrimonio_total) for p in vistos]
-    base = float(capital_inicial)
-    color = Palette.ALZA if ys[-1] >= base else Palette.BAJA
 
     cuadricula = figura.add_gridspec(2, 1, height_ratios=list(_ALTURA), hspace=0.08,
                                      left=0.03, right=0.92, top=0.98, bottom=0.13)
@@ -132,25 +126,9 @@ def dibujar_curva(figura, puntos: Sequence[SnapshotPortafolio], caidas: Sequence
         _estilizar(ejes)
     arriba.tick_params(labelbottom=False)      # las fechas van solo bajo el panel de abajo
 
-    # ---- patrimonio: la escala se ajusta a lo que se ve; el capital inicial solo si cabe en ella ----
-    minimo, maximo = min(ys), max(ys)
-    holgura = (maximo - minimo) * 0.08 or max(abs(maximo) * 0.005, 1.0)    # sin variación: un margen mínimo
-    inferior, superior = minimo - holgura, maximo + holgura
-    arriba.plot(xs, ys, color=color, linewidth=1.5)
-    arriba.set_ylim(inferior, superior)
-    if inferior <= base <= superior:
-        arriba.axhline(base, color=Palette.TEXTO, linestyle="--", linewidth=0.8, alpha=0.8)
-        arriba.annotate("Capital inicial", xy=(0.01, base), xycoords=("axes fraction", "data"),
-                        xytext=(0, 3), textcoords="offset points", va="bottom", ha="left",
-                        fontsize=Palette.TAMANO_TEXTO, color=Palette.TEXTO)
-    arriba.annotate(_cifra(vistos[-1].patrimonio_total), xy=(1, ys[-1]), xycoords=("axes fraction", "data"),
-                    xytext=(3, 0), textcoords="offset points", va="center", fontsize=Palette.TAMANO_TEXTO,
-                    color=Palette.FONDO, annotation_clip=False,
-                    bbox=dict(boxstyle="square,pad=0.25", fc=color, ec="none"))
-    margen = (xs[-1] - xs[0]) * 0.01 or 1.0
-    arriba.set_xlim(xs[0] - margen, xs[-1] + margen)
-    arriba.yaxis.set_major_locator(MaxNLocator(nbins=6))
-    arriba.yaxis.set_major_formatter(FuncFormatter(_numero_eje))
+    # ---- patrimonio contra su referencia (el dibujo compartido con Inicio) ----
+    dibujar_linea_patrimonio(arriba, vistos, referencia_del_periodo(puntos, horas, capital_inicial),
+                             "Capital inicial" if horas is None else "Inicio del periodo")
     texto = arriba.text(0.01, 0.97, texto_de_punto(vistos[-1]), transform=arriba.transAxes,
                         va="top", ha="left", color=Palette.TEXTO, fontsize=Palette.TAMANO_TEXTO)
 

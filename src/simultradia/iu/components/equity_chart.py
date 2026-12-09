@@ -2,9 +2,14 @@
 
     grafico = EquityChart(padre, horas=24)                         # rango inicial: las últimas 24 horas
     grafico = EquityChart(padre, mensaje_vacio="Aún no hay historial.")     # o con un mensaje propio para «sin curva»
-    grafico.establecer_datos(puntos, caidas, capital_inicial)      # lo que entrega PortafolioService
+    grafico.establecer_datos(puntos, caidas, capital_inicial)      # lo que entrega PortafolioService / ReplayService
     grafico.establecer_rango(168)                                  # solo las últimas 168 horas (None = todo)
     grafico.establecer_mensaje_vacio("Sin datos todavía.")         # cambia lo que se ve cuando no hay curva
+
+El dibujo es el de `equity_render.dibujar_curva` (la línea la comparte con Inicio, ver `equity_line_render`): arriba el
+patrimonio contra una referencia y debajo la caída desde el máximo. La referencia es el `capital_inicial` sin rango
+(`horas=None`, «Todo»: es lo que usa Replay) y, con un rango, el patrimonio con que empezaba ese periodo. El rango solo
+cambia el dibujo.
 
 `mensaje_vacio` es lo que se escribe en el lugar del gráfico cuando hay menos de 2 puntos. Por omisión es un texto
 genérico («No hay puntos suficientes.»); cada pantalla puede poner uno que explique por qué falta la curva.
